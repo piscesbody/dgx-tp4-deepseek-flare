@@ -1,0 +1,718 @@
+From 0ca26c628337b021b057e456f730400d3cd1544e Mon Sep 17 00:00:00 2001
+From: Jason Cook <jasonc@maxlyn.com>
+Date: Wed, 4 Nov 2026 20:56:38 -0500
+Subject: [PATCH] Hash signed payloads once and hard-link unchanged wrappers
+
+Promoting a package with ignition sign hashed every source payload
+before planning, hashed it again before installation, copied it, and
+hashed the written copy. On a DGX Spark NVMe, promoting the 510 GB
+DeepSeek V4.1 Flash GB10 TP4 package took about 33 minutes, read more
+than 1 TB and wrote 510 GB; the first full hashing pass printed no
+progress.
+
+Directory publication hard-links a source file that is already the
+payload's deterministic companion wrapper, then hashes the payload
+through the link and removes the link if the bytes differ. Other
+payloads, sources on another filesystem, and sources whose link is
+refused are copied with the source and written bytes hashed. Directory
+publication installs up to eight payloads concurrently and records
+locations in listed order; duplicate occurrences still hash their own
+source bytes. Cache publication is unchanged.
+
+Combine hashes source payloads before planning only when another
+deployment is compared against them, and reports that pass with
+progress. A single-deployment promotion leaves verification to
+publication, which hashes every installed byte once.
+
+Compatibility: package format, signed contents, and cache publication
+are unchanged. A linked output shares storage with its source; payload
+wrappers are immutable and never edited in place. Linking uses linkat
+through /proc/self/fd on Linux; other platforms copy.
+
+Validation: helios package tests with --features runtime-package: 372
+passed, 7 ignored. New tests cover the companion prefix, linking a
+wrapped source with exactly one read of its bytes, copying an
+unwrapped source, rejecting a corrupt wrapped source without
+publishing it, concurrent directory publication of a corrupt duplicate
+occurrence, and promotion linking an unchanged payload with one read.
+On a DGX Spark, promoting the same 510 GB package took 420 s including
+passphrase entry, read 511 GB and wrote 3 GB; the output verifies
+under its publisher with 151 graphs per rank, and 173 of its 182 files
+are hard links to the source package. No test exercises a
+cross-filesystem link failure; that path takes the tested copy branch.
+
+Design-Signed-Off-By: flare-02; design-review=a38f
+---
+ docs/runtime-package-design.md   |   3 +-
+ docs/signing.md                  |  11 +-
+ helios/src/package/container.rs  |  13 ++
+ helios/src/package/conversion.rs | 116 +++++++++-
+ helios/src/package/export.rs     | 379 +++++++++++++++++++++++++++----
+ 5 files changed, 475 insertions(+), 47 deletions(-)
+
+diff --git a/docs/runtime-package-design.md b/docs/runtime-package-design.md
+index c331edd48..0153a0cb2 100644
+--- a/docs/runtime-package-design.md
++++ b/docs/runtime-package-design.md
+@@ -289,7 +289,8 @@ weight materialization, and frontend assets. Coordinators report export peer wai
+ rank transfers, and preparation-resource release before publication.
+ Publication reports payload assembly, validation, frontend verification, each rank's
+ executable compression and installation, each rank's data verification and
+-installation, shared data, metadata signing, and final package commit.
++installation, shared data, metadata signing, and final package commit. Combining
++several source deployments first reports source payload verification.
+ 
+ Native phases animate and update elapsed time independently of Python. Byte totals
+ count plaintext executable inputs or data source occurrences, including duplicate
+diff --git a/docs/signing.md b/docs/signing.md
+index 7c7c62227..5132fd386 100644
+--- a/docs/signing.md
++++ b/docs/signing.md
+@@ -121,8 +121,15 @@ Invalid packages fail before publication, and existing destinations are never
+ overwritten. Weight identities remain independent of executable resources.
+ 
+ No checkpoint reload, compilation, graph capture, or GPU access is required.
+-The operation reads source payloads to verify them, including the weight bytes.
+-Allow disk space for the output and temporary decoded executable resources.
++The operation hashes every source payload once, including the weight bytes, as
++it installs the payload in the output. A source companion that is already the
++payload's deterministic wrapper is hard-linked into the output on the same
++filesystem and hashed through the link; other payloads, and every payload on
++another filesystem, are copied and the written bytes hashed. Up to eight
++payloads install concurrently. Combining several source deployments first
++hashes their payloads with progress, because derivation planning reads them.
++Allow disk space for temporary decoded executable resources, and for copied
++payloads when the output is on another filesystem.
+ Temporary files reside in a private directory beside the destination and are
+ removed on normal completion or error. A forced kill can leave that directory;
+ remove it only after confirming no signing process is using it. The source
+diff --git a/helios/src/package/container.rs b/helios/src/package/container.rs
+index d93881d84..b6414fad4 100644
+--- a/helios/src/package/container.rs
++++ b/helios/src/package/container.rs
+@@ -478,6 +478,19 @@ fn header_bytes(format: &str, layout: &[(String, u64, u64, Source<'_>)]) -> Resu
+     Ok(header)
+ }
+ 
++/// Bytes that precede the payload in the deterministic companion wrapper for
++/// `nbytes` payload bytes: the header length and the padded header.
++pub(crate) fn companion_prefix(nbytes: u64) -> Result<Vec<u8>> {
++    if nbytes == 0 {
++        return Err(invalid("package payload tensors must not be empty"));
++    }
++    let layout = [(COMPANION_TENSOR.to_owned(), 0, nbytes, Source::Zero(nbytes))];
++    let header = header_bytes(PAYLOAD_FORMAT, &layout)?;
++    let mut prefix = (header.len() as u64).to_le_bytes().to_vec();
++    prefix.extend_from_slice(&header);
++    Ok(prefix)
++}
++
+ fn write_source<W: Write>(
+     output: &mut W,
+     name: &str,
+diff --git a/helios/src/package/conversion.rs b/helios/src/package/conversion.rs
+index 93c7b6143..3533ee712 100644
+--- a/helios/src/package/conversion.rs
++++ b/helios/src/package/conversion.rs
+@@ -604,18 +604,32 @@ impl Verified {
+ 
+     /// Opens and hashes every located payload against its signed identity.
+     fn payloads(&self) -> Result<reader::PayloadFiles> {
++        let payloads = self.payload_files()?;
++        payloads.verify()?;
++        Ok(payloads)
++    }
++
++    /// Opens every located payload without hashing its bytes.
++    fn payload_files(&self) -> Result<reader::PayloadFiles> {
+         let ids: Vec<&[u8]> = self
+             .locations
+             .locations
+             .iter()
+             .map(|location| location.payload_id.as_slice())
+             .collect();
+-        let payloads = self.metadata.payloads(&self.catalog, ids)?;
+-        payloads.verify()?;
+-        Ok(payloads)
++        self.metadata.payloads(&self.catalog, ids)
+     }
+ }
+ 
++/// How `combine` checks a source deployment's payloads before planning.
++#[derive(Clone, Copy)]
++enum SourceVerification {
++    /// Hash every payload, reporting progress; planning reads these bytes.
++    Hash,
++    /// Open payloads without hashing; publication hashes every byte it installs.
++    Defer,
++}
++
+ fn rank_consumers(body: &wire::RankBody, out: &mut BTreeSet<Vec<u8>>) {
+     for initializer in &body.initializers {
+         if let Some(use_) = &initializer.source
+@@ -772,7 +786,29 @@ pub struct RankPlan {
+ /// Reads the prepared weight owners of one deployment with their payload bytes.
+ pub fn prepared_ranks(source: &Path, deployment: usize) -> Result<Vec<PreparedRank>> {
+     let verified = Verified::open(source, Some(&[deployment]))?;
+-    let files = verified.payloads()?;
++    prepared_rank_owners(&verified, verified.payloads()?)
++}
++
++/// Reads one combine source deployment, hashing its payloads only when planning
++/// will read their bytes.
++fn combine_prepared_ranks(
++    source: &Path,
++    deployment: usize,
++    verification: SourceVerification,
++) -> Result<Vec<PreparedRank>> {
++    let verified = Verified::open(source, Some(&[deployment]))?;
++    let files = verified.payload_files()?;
++    if let SourceVerification::Hash = verification {
++        let total: u64 = files.iter().map(|(_, slice)| slice.len()).sum();
++        let progress = crate::startup::StartupProgress::stderr_rows();
++        let phase = progress.phase("Verify source payloads", Some(total));
++        files.verify_with_progress(&|bytes| phase.advance_bytes(bytes))?;
++        phase.finish(format!("{total} source bytes verified"));
++    }
++    prepared_rank_owners(&verified, files)
++}
++
++fn prepared_rank_owners(verified: &Verified, files: reader::PayloadFiles) -> Result<Vec<PreparedRank>> {
+     let mut payloads = BTreeMap::new();
+     for (id, slice) in files.iter() {
+         payloads.insert(
+@@ -2864,9 +2900,13 @@ pub fn combine(request: &CombineRequest<'_>) -> Result<crate::package::export::P
+             }
+             let _ = source_index;
+         }
+-        let canonical_prepared = prepared_ranks(
++        // Derivation planning reads canonical bytes only when another deployment
++        // is compared against them. A single deployment's payloads are hashed
++        // once, when publication installs them.
++        let canonical_prepared = combine_prepared_ranks(
+             &request.sources[canonical_source_index],
+             canonical_deployment_index,
++            if entries.len() > 1 { SourceVerification::Hash } else { SourceVerification::Defer },
+         )?;
+         let canonical_entry = (canonical_source_index, canonical_deployment_index);
+         let mut deployments = Vec::with_capacity(entries.len());
+@@ -2905,9 +2945,10 @@ pub fn combine(request: &CombineRequest<'_>) -> Result<crate::package::export::P
+             let independent = if canonical_ref.is_none() {
+                 None
+             } else {
+-                Some(prepared_ranks(
++                Some(combine_prepared_ranks(
+                     &request.sources[source_index],
+                     deployment_index,
++                    SourceVerification::Hash,
+                 )?)
+             };
+             let prepared = independent.as_ref().unwrap_or(&canonical_prepared);
+@@ -5152,6 +5193,69 @@ mod tests {
+         root
+     }
+ 
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn promotion_links_unchanged_payloads_and_hashes_them_once() {
++        use std::os::unix::fs::MetadataExt;
++        let scratch = Scratch::new("promote-link");
++        let rng = SystemRandom::new();
++        let pkcs8 = signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
++        let key = signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
++        let public_key: [u8; 32] = key.public_key().as_ref().try_into().unwrap();
++        let publisher = Publisher {
++            name: "Example".into(),
++            namespace: "example".into(),
++            public_key,
++            development: false,
++        };
++        let matrix: Vec<u8> = (10..18).collect();
++        let full: Vec<u8> = (0..8).collect();
++        let source = publish_source(
++            &scratch,
++            "promote-link-source",
++            1,
++            &[full.as_slice()],
++            &[matrix.as_slice()],
++            &key,
++            &publisher,
++            "model",
++            false,
++        );
++        let file_of = |metadata: &Metadata, id: PayloadId| {
++            let location = metadata
++                .locations
++                .locations
++                .iter()
++                .find(|location| location.payload_id == id.as_bytes())
++                .unwrap();
++            metadata.path.parent().unwrap().join(&location.file)
++        };
++        let canonical = PayloadId::of(&full);
++        let source_file = file_of(&Metadata::open(&source).unwrap(), canonical);
++        let output = scratch.join("promoted");
++        let (promoted, read) = container::count_payload_reads(std::slice::from_ref(&source_file), || {
++            promote(
++                &source,
++                &output,
++                std::slice::from_ref(&publisher),
++                "example",
++                "example",
++                None,
++                &key,
++            )
++        });
++        promoted.unwrap();
++        // Promotion keeps payload bytes, so the signed output links the source
++        // object and hashes it once instead of verifying, copying and rehashing.
++        assert_eq!(read, full.len() as u64);
++        let promoted_file = file_of(&Metadata::open(&output).unwrap(), canonical);
++        let (before, after) = (
++            std::fs::metadata(&source_file).unwrap(),
++            std::fs::metadata(&promoted_file).unwrap(),
++        );
++        assert_eq!((after.dev(), after.ino()), (before.dev(), before.ino()));
++    }
++
+     #[test]
+     fn promotes_payload_package_with_fresh_identity() {
+         let scratch = Scratch::new("promote");
+diff --git a/helios/src/package/export.rs b/helios/src/package/export.rs
+index be4e18a31..91a3f8373 100644
+--- a/helios/src/package/export.rs
++++ b/helios/src/package/export.rs
+@@ -580,25 +580,17 @@ fn publish_inner(
+                 &format!("{} rank {} data", if weights.is_some() { "Publish" } else { "Verify and publish" }, rank.body.rank),
+                 Some(payload_bytes),
+             );
+-            let mut reused_bytes = 0;
++            let reused_bytes = install_phase_payloads(
++                &rank.payloads,
++                weights,
++                &mut destination,
++                &mut locations,
++                &mut located,
++                request.no_weights,
++                &data_phase,
++            )?;
+             for payload in &rank.payloads {
+-                data_phase.detail(format!("{} ({} bytes)", payload.relative, payload.nbytes()));
+                 let id = payload.id;
+-                if reuse_weight(payload, weights, &mut destination, &mut locations, located.contains_key(&id))? {
+-                    reused_bytes += payload.nbytes();
+-                    located.insert(id, ());
+-                } else if located.contains_key(&id) {
+-                    verify_payload_source(payload)?;
+-                } else {
+-                    install_payload(
+-                        payload,
+-                        &mut destination,
+-                        &mut locations,
+-                        request.no_weights,
+-                    )?;
+-                    located.insert(id, ());
+-                }
+-                data_phase.advance_bytes(payload.nbytes());
+                 let descriptor = wire::PayloadDescriptor {
+                     id: id.as_bytes().to_vec(),
+                     nbytes: payload.nbytes(),
+@@ -628,25 +620,17 @@ fn publish_inner(
+         }
+         let payload_bytes = deployment.payloads.iter().map(|payload| payload.nbytes()).sum();
+         let data_phase = progress.phase(if weights.is_some() { "Publish shared data" } else { "Verify and publish shared data" }, Some(payload_bytes));
+-        let mut reused_bytes = 0;
++        let reused_bytes = install_phase_payloads(
++            &deployment.payloads,
++            weights,
++            &mut destination,
++            &mut locations,
++            &mut located,
++            request.no_weights,
++            &data_phase,
++        )?;
+         for payload in &deployment.payloads {
+-            data_phase.detail(format!("{} ({} bytes)", payload.relative, payload.nbytes()));
+             let id = payload.id;
+-            if reuse_weight(payload, weights, &mut destination, &mut locations, located.contains_key(&id))? {
+-                reused_bytes += payload.nbytes();
+-                located.insert(id, ());
+-            } else if located.contains_key(&id) {
+-                verify_payload_source(payload)?;
+-            } else {
+-                install_payload(
+-                    payload,
+-                    &mut destination,
+-                    &mut locations,
+-                    request.no_weights,
+-                )?;
+-                located.insert(id, ());
+-            }
+-            data_phase.advance_bytes(payload.nbytes());
+             let descriptor = wire::PayloadDescriptor {
+                 id: id.as_bytes().to_vec(),
+                 nbytes: payload.nbytes(),
+@@ -1040,6 +1024,106 @@ fn data_result(total: u64, reused: u64) -> String {
+     }
+ }
+ 
++/// Concurrent payload installations into one directory package.
++const MAX_DIRECTORY_INSTALL_WORKERS: usize = 8;
++
++/// Install or re-verify one data phase's payloads and record their locations
++/// in listed order. Returns the cached weight bytes linked without hashing.
++///
++/// Directory publication hashes and installs independent payloads
++/// concurrently. Cache publication and no-weights exports run sequentially
++/// through their staging transaction.
++fn install_phase_payloads(
++    payloads: &[PublishPayload],
++    weights: Option<&[crate::package::cache::PayloadObject]>,
++    destination: &mut Destination<'_>,
++    locations: &mut Vec<wire::PayloadLocation>,
++    located: &mut BTreeMap<PayloadId, ()>,
++    no_weights: bool,
++    phase: &crate::startup::Phase,
++) -> Result<u64, crate::Error> {
++    let directory = match destination {
++        Destination::Directory(root) if weights.is_none() && !no_weights => Some(*root),
++        _ => None,
++    };
++    let Some(root) = directory else {
++        let mut reused_bytes = 0;
++        for payload in payloads {
++            phase.detail(format!("{} ({} bytes)", payload.relative, payload.nbytes()));
++            let id = payload.id;
++            if reuse_weight(payload, weights, destination, locations, located.contains_key(&id))? {
++                reused_bytes += payload.nbytes();
++                located.insert(id, ());
++            } else if located.contains_key(&id) {
++                verify_payload_source(payload)?;
++            } else {
++                install_payload(payload, destination, locations, no_weights)?;
++                located.insert(id, ());
++            }
++            phase.advance_bytes(payload.nbytes());
++        }
++        return Ok(reused_bytes);
++    };
++    // The first occurrence of an identity installs it; later occurrences only
++    // prove their own source bytes, as in sequential publication.
++    let installs: Vec<bool> = payloads
++        .iter()
++        .map(|payload| located.insert(payload.id, ()).is_none())
++        .collect();
++    let workers = std::thread::available_parallelism()
++        .map_or(1, |workers| workers.get())
++        .min(MAX_DIRECTORY_INSTALL_WORKERS)
++        .min(payloads.len())
++        .max(1);
++    let cursor = std::sync::atomic::AtomicUsize::new(0);
++    let results = std::sync::Mutex::new(
++        (0..payloads.len())
++            .map(|_| None)
++            .collect::<Vec<Option<Result<(), crate::Error>>>>(),
++    );
++    let mut spawn_error = None;
++    std::thread::scope(|scope| {
++        for _ in 0..workers {
++            let worker = std::thread::Builder::new().spawn_scoped(scope, || loop {
++                let index = cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                let Some(payload) = payloads.get(index) else {
++                    break;
++                };
++                phase.detail(format!("{} ({} bytes)", payload.relative, payload.nbytes()));
++                let result = if installs[index] {
++                    install_directory_payload(root, payload)
++                } else {
++                    verify_payload_source(payload).map(|_| ())
++                };
++                if result.is_ok() {
++                    phase.advance_bytes(payload.nbytes());
++                }
++                results.lock().expect("payload installation result mutex")[index] = Some(result);
++            });
++            if let Err(error) = worker {
++                spawn_error = Some(error);
++                break;
++            }
++        }
++    });
++    if let Some(error) = spawn_error {
++        return Err(invalid(format!("spawn payload installer: {error}")));
++    }
++    for result in results.into_inner().expect("payload installation result mutex") {
++        result.expect("every payload installation worker must record a result")?;
++    }
++    for (payload, install) in payloads.iter().zip(installs) {
++        if install {
++            locations.push(wire::PayloadLocation {
++                payload_id: payload.id.as_bytes().to_vec(),
++                file: payload.relative.clone(),
++                tensor: container::COMPANION_TENSOR.to_string(),
++            });
++        }
++    }
++    Ok(0)
++}
++
+ fn reuse_weight(
+     payload: &PublishPayload,
+     weights: Option<&[crate::package::cache::PayloadObject]>,
+@@ -1170,12 +1254,10 @@ fn install_payload_bytes(
+     payload: &PublishPayload,
+     destination: &mut Destination<'_>,
+ ) -> Result<(), crate::Error> {
+-    verify_payload_source(payload)?;
+     match destination {
+-        Destination::Directory(root) => {
+-            write_verified_companion(root, &payload.relative, payload)?;
+-        }
++        Destination::Directory(root) => install_directory_payload(root, payload)?,
+         Destination::Cache(root, staging) => {
++            verify_payload_source(payload)?;
+             // Reuse an already installed object instead of capturing a duplicate
+             // wrapper. The caller's fresh bytes are still hashed, so a cache hit
+             // never substitutes for verification of the payload being published.
+@@ -1214,6 +1296,116 @@ fn install_payload_bytes(
+     Ok(())
+ }
+ 
++/// Install one payload into a directory package, verifying the published bytes.
++fn install_directory_payload(root: &Path, payload: &PublishPayload) -> Result<(), crate::Error> {
++    if link_verified_companion(root, &payload.relative, payload)? {
++        return Ok(());
++    }
++    verify_payload_source(payload)?;
++    write_verified_companion(root, &payload.relative, payload)
++}
++
++/// Hard-link a source file that is already this payload's deterministic
++/// companion wrapper, then hash the linked file. Returns false when the source
++/// is not that wrapper or the filesystem refuses the link, and the caller copies.
++#[cfg(target_os = "linux")]
++fn link_verified_companion(
++    directory: &Path,
++    relative: &str,
++    payload: &PublishPayload,
++) -> Result<bool, crate::Error> {
++    use std::os::unix::ffi::OsStrExt;
++    use std::os::unix::fs::{FileExt, MetadataExt};
++    use std::os::unix::io::AsRawFd;
++
++    let nbytes = payload.nbytes();
++    let prefix = container::companion_prefix(nbytes)?;
++    let source = payload.source.file();
++    let metadata = source
++        .metadata()
++        .map_err(|e| io("inspect payload source", e))?;
++    let wrapper_len = prefix.len() as u64 + nbytes;
++    if payload.source.offset() != prefix.len() as u64
++        || !metadata.is_file()
++        || metadata.len() != wrapper_len
++    {
++        return Ok(false);
++    }
++    let mut header = vec![0u8; prefix.len()];
++    source
++        .read_exact_at(&mut header, 0)
++        .map_err(|e| io("read payload wrapper", e))?;
++    if header != prefix {
++        return Ok(false);
++    }
++    let path = directory.join(relative);
++    if let Some(parent) = path.parent() {
++        std::fs::create_dir_all(parent).map_err(|e| io("create payload directory", e))?;
++    }
++    // The descriptor link names the pinned file itself, not a path that could
++    // have been replaced since the source was opened.
++    let from = std::ffi::CString::new(format!("/proc/self/fd/{}", source.as_raw_fd()))
++        .map_err(|_| invalid("payload source descriptor path"))?;
++    let to = std::ffi::CString::new(path.as_os_str().as_bytes())
++        .map_err(|_| invalid(format!("payload path {relative:?} contains NUL")))?;
++    // SAFETY: Both arguments are NUL-terminated paths that outlive the call.
++    let status = unsafe {
++        libc::linkat(
++            libc::AT_FDCWD,
++            from.as_ptr(),
++            libc::AT_FDCWD,
++            to.as_ptr(),
++            libc::AT_SYMLINK_FOLLOW,
++        )
++    };
++    if status != 0 {
++        let error = std::io::Error::last_os_error();
++        // An existing destination is a publication conflict, as for a copy.
++        if error.kind() == std::io::ErrorKind::AlreadyExists {
++            return Err(io("link companion", error));
++        }
++        return Ok(false);
++    }
++    let result = (|| -> Result<(), crate::Error> {
++        let linked = File::open(&path).map_err(|e| io("open linked companion", e))?;
++        let linked_metadata = linked
++            .metadata()
++            .map_err(|e| io("inspect linked companion", e))?;
++        if (linked_metadata.dev(), linked_metadata.ino()) != (metadata.dev(), metadata.ino()) {
++            return Err(invalid("linked companion is not the payload source file"));
++        }
++        // Verify the file published under this path, not the pre-link source reads.
++        let mut header = vec![0u8; prefix.len()];
++        linked
++            .read_exact_at(&mut header, 0)
++            .map_err(|e| io("read linked companion", e))?;
++        if header != prefix || linked_metadata.len() != wrapper_len {
++            return Err(invalid("linked companion is not the payload wrapper"));
++        }
++        let slice = Slice::new(std::sync::Arc::new(linked), prefix.len() as u64, nbytes)?;
++        if slice.digest()? != payload.id {
++            return Err(invalid(format!(
++                "payload {} bytes do not match the assigned identity",
++                payload.relative
++            )));
++        }
++        Ok(())
++    })();
++    if result.is_err() {
++        let _ = std::fs::remove_file(&path);
++    }
++    result.map(|()| true)
++}
++
++#[cfg(not(target_os = "linux"))]
++fn link_verified_companion(
++    _directory: &Path,
++    _relative: &str,
++    _payload: &PublishPayload,
++) -> Result<bool, crate::Error> {
++    Ok(false)
++}
++
+ /// Stream one payload into its companion wrapper, then verify the bytes that
+ /// were actually written against the signed identity. No raw temporary copy is
+ /// created: the source is read once and the written companion is hashed.
+@@ -1772,6 +1964,112 @@ mod tests {
+         let _ = std::fs::remove_dir_all(root);
+     }
+ 
++    fn write_wrapper(path: &Path, bytes: &[u8]) {
++        let mut file = File::create(path).unwrap();
++        let mut writer = ContainerWriter::new(&mut file, container::PAYLOAD_FORMAT).unwrap();
++        writer
++            .add(container::COMPANION_TENSOR, bytes.len() as u64, Source::Bytes(bytes.to_vec()))
++            .unwrap();
++        writer.finish().unwrap();
++    }
++
++    fn wrapped_payload(path: &Path, id: PayloadId) -> PublishPayload {
++        let file = std::sync::Arc::new(File::open(path).unwrap());
++        PublishPayload {
++            role: wire::PayloadRole::Weights,
++            relative: "weights/tp1/rank-0/layer-000.safetensors".into(),
++            source: container::Container::open_pinned(file)
++                .unwrap()
++                .tensor(container::COMPANION_TENSOR)
++                .unwrap(),
++            id,
++            tensor: None,
++        }
++    }
++
++    #[test]
++    fn companion_prefix_matches_the_written_wrapper() {
++        let root = scratch("companion-prefix");
++        let bytes: Vec<u8> = (0..=255).cycle().take(10_000).collect();
++        let path = root.join("wrapper.safetensors");
++        write_wrapper(&path, &bytes);
++        let written = std::fs::read(&path).unwrap();
++        let prefix = container::companion_prefix(bytes.len() as u64).unwrap();
++        assert_eq!(written.len(), prefix.len() + bytes.len());
++        assert_eq!(&written[..prefix.len()], prefix.as_slice());
++        assert_eq!(&written[prefix.len()..], bytes.as_slice());
++        let _ = std::fs::remove_dir_all(root);
++    }
++
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn directory_installation_links_a_wrapped_source_and_hashes_it_once() {
++        use std::os::unix::fs::MetadataExt;
++        let root = scratch("link-wrapped");
++        let bytes: Vec<u8> = (0..=255).cycle().take(3 << 20).collect();
++        let id = PayloadId::of(&bytes);
++        let source_path = root.join("source.safetensors");
++        write_wrapper(&source_path, &bytes);
++        let payload = wrapped_payload(&source_path, id);
++        let package = root.join("package");
++        let (result, read) = container::count_payload_reads(std::slice::from_ref(&source_path), || {
++            install_payload_bytes(&payload, &mut Destination::Directory(&package))
++        });
++        result.unwrap();
++        assert_eq!(read, bytes.len() as u64, "the linked payload must be hashed exactly once");
++        let source = std::fs::metadata(&source_path).unwrap();
++        let published = std::fs::metadata(package.join(&payload.relative)).unwrap();
++        assert_eq!((published.dev(), published.ino()), (source.dev(), source.ino()));
++        assert_eq!(published.nlink(), 2);
++        let _ = std::fs::remove_dir_all(root);
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn directory_installation_copies_an_unwrapped_source() {
++        use std::os::unix::fs::MetadataExt;
++        let root = scratch("copy-unwrapped");
++        let bytes = b"raw payload bytes".to_vec();
++        let id = PayloadId::of(&bytes);
++        let source_path = root.join("raw.bin");
++        std::fs::write(&source_path, &bytes).unwrap();
++        let payload = PublishPayload {
++            role: wire::PayloadRole::Weights,
++            relative: "weights/raw.safetensors".into(),
++            source: pin_file(&source_path, bytes.len() as u64).unwrap(),
++            id,
++            tensor: None,
++        };
++        let package = root.join("package");
++        install_payload_bytes(&payload, &mut Destination::Directory(&package)).unwrap();
++        let published_path = package.join(&payload.relative);
++        let source = std::fs::metadata(&source_path).unwrap();
++        let published = std::fs::metadata(&published_path).unwrap();
++        assert_ne!(published.ino(), source.ino());
++        let slice = container::Container::open(&published_path)
++            .unwrap()
++            .tensor(container::COMPANION_TENSOR)
++            .unwrap();
++        assert_eq!(slice.digest().unwrap(), id);
++        let _ = std::fs::remove_dir_all(root);
++    }
++
++    #[test]
++    fn directory_installation_rejects_a_corrupt_wrapped_source() {
++        let root = scratch("link-corrupt");
++        let bytes = b"signed wrapped payload".to_vec();
++        let id = PayloadId::of(&bytes);
++        let source_path = root.join("source.safetensors");
++        write_wrapper(&source_path, &vec![0x5a; bytes.len()]);
++        let payload = wrapped_payload(&source_path, id);
++        let package = root.join("package");
++        let error = install_payload_bytes(&payload, &mut Destination::Directory(&package))
++            .unwrap_err();
++        assert!(error.to_string().contains("bytes do not match the assigned identity"), "{error}");
++        assert!(!package.join(&payload.relative).exists());
++        let _ = std::fs::remove_dir_all(root);
++    }
++
+     #[test]
+     fn duplicate_deployment_payload_occurrence_is_still_source_checked() {
+         use crate::package::cache::Root;
+@@ -1871,6 +2169,11 @@ mod tests {
+         let mut staging = root.stage("model", "duplicate-deployment").unwrap();
+         let error = publish(&request, &key, Destination::Cache(&root, &mut staging)).unwrap_err();
+         assert!(error.to_string().contains("bytes do not match the assigned identity"), "{error}");
++        // Concurrent directory installation still proves the duplicate's own bytes.
++        let directory = root_dir.join("directory");
++        std::fs::create_dir_all(&directory).unwrap();
++        let error = publish(&request, &key, Destination::Directory(&directory)).unwrap_err();
++        assert!(error.to_string().contains("bytes do not match the assigned identity"), "{error}");
+         let _ = std::fs::remove_dir_all(root_dir);
+     }
+ 

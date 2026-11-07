@@ -1,0 +1,62 @@
+[
+  {
+    "number": 124,
+    "title": "Hash and publish package payloads on parallel workers",
+    "head_sha": "e66d772cf93ee3d8e318770707b2e1d7cc7107ab",
+    "head_ref": "parallel-publication",
+    "head_repo": "javieratomic/flare-local-inference",
+    "base_sha": "a161b17f3ef3ac5c0cd3e219719f7d1d36a01175",
+    "mergeable": true,
+    "additions": 654,
+    "deletions": 14,
+    "changed_files": 2,
+    "patch_file": "ops\\changes\\20261105-export-economics\\patches\\124.patch",
+    "patch_sha256": "77046b7f733fe9bf9e5a12f977ef7ea552d4377dd25048caa3adc8fd0c802f00",
+    "patch_bytes": 57659
+  },
+  {
+    "number": 157,
+    "title": "Hash Engram planes on parallel readers when assembling a package",
+    "head_sha": "cae3c743efa02c9a4beb1590fed9096953a14e5b",
+    "head_ref": "parallel-engram-digest",
+    "head_repo": "javieratomic/flare-local-inference",
+    "base_sha": "a161b17f3ef3ac5c0cd3e219719f7d1d36a01175",
+    "mergeable": true,
+    "additions": 155,
+    "deletions": 42,
+    "changed_files": 1,
+    "patch_file": "ops\\changes\\20261105-export-economics\\patches\\157.patch",
+    "patch_sha256": "ffeac19e197177138a6539e3d7bf0ebe5dc9d25827b9919bec7078e29be7141d",
+    "patch_bytes": 11191
+  },
+  {
+    "number": 125,
+    "title": "Link received payload objects into the package cache instead of copying",
+    "head_sha": "3978c313402b8efb1fd924c04e4d3f8dde4d960b",
+    "head_ref": "receive-adopt",
+    "head_repo": "javieratomic/flare-local-inference",
+    "base_sha": "a161b17f3ef3ac5c0cd3e219719f7d1d36a01175",
+    "mergeable": true,
+    "additions": 134,
+    "deletions": 11,
+    "changed_files": 3,
+    "patch_file": "ops\\changes\\20261105-export-economics\\patches\\125.patch",
+    "patch_sha256": "934ce762cf3b1bd204d70916633ad0edb6971ec7fa85fedf341ca8481d0b53cf",
+    "patch_bytes": 12651
+  },
+  {
+    "number": 209,
+    "title": "Hash signed payloads once and hard-link unchanged wrappers",
+    "head_sha": "0ca26c628337b021b057e456f730400d3cd1544e",
+    "head_ref": "perf/sign-link-verified-payloads",
+    "head_repo": "NVIDIA/spark-local-inference",
+    "base_sha": "0009b89de948e6b06c47252c777890c0a071c45c",
+    "mergeable": true,
+    "additions": 475,
+    "deletions": 47,
+    "changed_files": 5,
+    "patch_file": "ops\\changes\\20261105-export-economics\\patches\\209.patch",
+    "patch_sha256": "67c73f2c384b0247253eccecf5db9c5569b06c73882f45154093ba4d543568f1",
+    "patch_bytes": 32056
+  }
+]

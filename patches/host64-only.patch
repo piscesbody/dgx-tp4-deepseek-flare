@@ -1,0 +1,248 @@
+diff --git a/helios/src/runtime_package/host.rs b/helios/src/runtime_package/host.rs
+index c0d8a115..a20a6b0e 100644
+--- a/helios/src/runtime_package/host.rs
++++ b/helios/src/runtime_package/host.rs
+@@ -3,7 +3,7 @@
+  * SPDX-License-Identifier: Apache-2.0
+  */
+ 
+-//! Host-backed CUDA VMM preserves recorded mailbox addresses on Windows.
++//! Host-page ownership preserves recorded mailbox addresses across page granularities.
+ 
+ use super::{Result, invalid};
+ 
+@@ -39,6 +39,87 @@ fn ranges(
+         .collect())
+ }
+ 
++
++#[cfg(unix)]
++impl super::NativeResources {
++    pub(super) unsafe fn allocate_host(&mut self, package: &super::Package) -> Result<()> {
++        use super::Memory;
++
++        unsafe {
++            self.driver.check("cuCtxSetCurrent", (self.driver.context_set)(self.context))?;
++        }
++        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
++        if page_size <= 0 {
++            return Err(invalid("cannot determine host page size"));
++        }
++        let ranges = ranges(
++            package.allocations.iter()
++                .filter(|a| matches!(a.memory, Memory::MappedHost))
++                .map(|a| (a.address.unwrap(), a.nbytes)),
++            page_size as usize,
++        )?;
++        check_host_ranges(&ranges, package.allocations.iter()
++            .filter(|a| !matches!(a.memory, Memory::MappedHost))
++            .filter_map(|a| a.address.map(|address| (address, a.extent())))
++            .chain(package.reservations.iter().map(|r| (r.address, r.nbytes))))?;
++        for (address, bytes) in ranges {
++            unsafe {
++                let mapped = libc::mmap(
++                    address as super::Handle,
++                    bytes,
++                    libc::PROT_READ | libc::PROT_WRITE,
++                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
++                    -1,
++                    0,
++                );
++                if mapped == libc::MAP_FAILED {
++                    return Err(invalid(format!(
++                        "cannot map host pages at {address:#x}: {}",
++                        std::io::Error::last_os_error()
++                    )));
++                }
++                if mapped != address as super::Handle {
++                    libc::munmap(mapped, bytes);
++                    return Err(invalid(format!("host page address collision at {address:#x}")));
++                }
++                // GB10 registration does not pin pages; retain the original no-swap guarantee.
++                if self.integrated && libc::mlock(mapped, bytes) != 0 {
++                    let error = std::io::Error::last_os_error();
++                    libc::munmap(mapped, bytes);
++                    return Err(invalid(format!("cannot lock {bytes} bytes of mapped host storage: {error}")));
++                }
++                let status = (self.driver.host_register)(mapped, bytes, 2);
++                if status != 0 {
++                    libc::munmap(mapped, bytes);
++                }
++                self.driver.check("cuMemHostRegister_v2", status)?;
++                // Own the OS/registration span once; logical package addresses stay unchanged.
++                self.host_mappings.push((address, bytes));
++            }
++        }
++        Ok(())
++    }
++}
++
++#[cfg(any(unix, test))]
++fn check_host_ranges(
++    host: &[(u64, usize)],
++    protected: impl Iterator<Item = (u64, usize)>,
++) -> Result<()> {
++    for (address, bytes) in protected {
++        let end = address.checked_add(bytes as u64)
++            .ok_or_else(|| invalid("protected allocation exceeds address space"))?;
++        for &(start, size) in host {
++            let host_end = start.checked_add(size as u64)
++                .ok_or_else(|| invalid("host mapping exceeds address space"))?;
++            if start < end && address < host_end {
++                return Err(invalid("host page rounding overlaps a non-host allocation or reservation"));
++            }
++        }
++    }
++    Ok(())
++}
++
+ #[cfg(windows)]
+ impl super::NativeResources {
+     pub(super) unsafe fn allocate_host(&mut self, package: &super::Package) -> Result<()> {
+@@ -143,6 +224,39 @@ impl super::NativeResources {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn four_kib_mailboxes_share_one_sixty_four_kib_mapping() {
++        let base = 0xc00_0030_0000;
++        let logical = [(base + 8192, 4096), (base + 16384, 4096), (base + 61440, 8192)];
++        let mapped = ranges(logical.into_iter(), 65536).unwrap();
++        assert_eq!(mapped, [(base, 131072)]);
++        // The page owner is rounded, not the addresses supplied to the captured graph.
++        assert_eq!(logical[0].0 - mapped[0].0, 8192);
++        assert_eq!(logical[1].0 - mapped[0].0, 16384);
++    }
++
++    #[test]
++    fn four_kib_ranges_keep_separate_holes() {
++        assert_eq!(ranges([(8192, 4096), (16384, 4096)].into_iter(), 4096).unwrap(),
++                   [(8192, 4096), (16384, 4096)]);
++    }
++
++    #[test]
++    fn rounded_host_pages_cannot_cover_device_or_peer_storage() {
++        let host = ranges([(8192, 4096)].into_iter(), 65536).unwrap();
++        assert!(check_host_ranges(&host, [(32768, 4096)].into_iter()).is_err());
++        assert!(check_host_ranges(&host, [(65536, 4096)].into_iter()).is_ok());
++        assert!(check_host_ranges(&host, [(u64::MAX, 4096)].into_iter()).is_err());
++    }
++
++    #[test]
++    fn exact_page_end_and_empty_host_set() {
++        assert_eq!(ranges([(65536, 65536)].into_iter(), 65536).unwrap(), [(65536, 65536)]);
++        assert!(ranges(std::iter::empty(), 65536).unwrap().is_empty());
++        assert!(ranges([(u64::MAX - 4095, 4096)].into_iter(), 65536).is_err());
++    }
++
++
+     #[test]
+     fn adjacent_host_pages_share_physical_backing() {
+         let base = 0xc00_0000_0000;
+diff --git a/helios/src/runtime_package/mod.rs b/helios/src/runtime_package/mod.rs
+index e506a04e..b6a58ddd 100644
+--- a/helios/src/runtime_package/mod.rs
++++ b/helios/src/runtime_package/mod.rs
+@@ -20,7 +20,7 @@ mod event_tests;
+ #[cfg(test)]
+ mod programmatic_edge_tests;
+ mod format;
+-#[cfg(any(windows, test))]
++#[cfg(any(unix, windows, test))]
+ mod host;
+ mod limits;
+ mod metadata;
+@@ -98,7 +98,7 @@ pub struct NativeResources {
+     integrated: bool,
+     events: HashMap<String, Handle>,
+     cache: Option<flare_selene::CacheGeometry>,
+-    #[cfg(windows)]
++    #[cfg(any(unix, windows))]
+     host_mappings: Vec<(u64, usize)>,
+ }
+ 
+@@ -354,7 +354,7 @@ impl NativeResources {
+                 integrated: integrated != 0,
+                 events: HashMap::new(),
+                 cache: None,
+-                #[cfg(windows)]
++                #[cfg(any(unix, windows))]
+                 host_mappings: Vec::new(),
+             };
+             let configured = (|| -> Result<()> {
+@@ -439,7 +439,7 @@ impl NativeResources {
+     }
+ 
+     unsafe fn allocate(&mut self, package: &Package, phase: &Phase) -> Result<()> {
+-        #[cfg(windows)]
++        #[cfg(any(unix, windows))]
+         if self.host_mappings.is_empty() {
+             unsafe { self.allocate_host(package)? };
+         }
+@@ -519,42 +519,7 @@ impl NativeResources {
+                             (driver.physical_release)(physical);
+                             driver.check("cuMemMap", mapped)?;
+                         }
+-                        Memory::MappedHost => {
+-                            #[cfg(unix)]
+-                            {
+-                                let mapped = libc::mmap(
+-                                    address as Handle,
+-                                    allocation.nbytes,
+-                                    libc::PROT_READ | libc::PROT_WRITE,
+-                                    libc::MAP_PRIVATE
+-                                        | libc::MAP_ANONYMOUS
+-                                        | libc::MAP_FIXED_NOREPLACE,
+-                                    -1,
+-                                    0,
+-                                );
+-                                if mapped != address as Handle {
+-                                    return Err(invalid(format!(
+-                                        "host address collision at {address:#x}: {}",
+-                                        std::io::Error::last_os_error()
+-                                    )));
+-                                }
+-                                // Registration does not pin host memory for an integrated GPU, and a
+-                                // swapped-out page turns each GPU access during replay into a fault.
+-                                if self.integrated && libc::mlock(mapped, allocation.nbytes) != 0 {
+-                                    let error = std::io::Error::last_os_error();
+-                                    libc::munmap(mapped, allocation.nbytes);
+-                                    return Err(invalid(format!(
+-                                        "cannot lock {} bytes of mapped host storage: {error}; raise RLIMIT_MEMLOCK",
+-                                        allocation.nbytes
+-                                    )));
+-                                }
+-                                let status = (driver.host_register)(mapped, allocation.nbytes, 2);
+-                                if status != 0 {
+-                                    libc::munmap(mapped, allocation.nbytes);
+-                                }
+-                                driver.check("cuMemHostRegister_v2", status)?;
+-                            }
+-                        }
++                        Memory::MappedHost => {}
+                         // The owning rank maps peer storage and grants this rank access.
+                         Memory::Peer => {}
+                     }
+@@ -1175,16 +1140,15 @@ impl Drop for NativeResources {
+                             (self.driver.unmap)(address, bytes);
+                         }
+                     }
+-                    (Memory::MappedHost, _) => {
+-                        #[cfg(unix)]
+-                        {
+-                            (self.driver.host_unregister)(allocation.address as Handle);
+-                            libc::munmap(allocation.address as Handle, allocation.nbytes);
+-                        }
+-                    }
++                    (Memory::MappedHost, _) => {}
+                     (Memory::Peer, _) => {}
+                 }
+             }
++            #[cfg(unix)]
++            for &(address, bytes) in self.host_mappings.iter().rev() {
++                (self.driver.host_unregister)(address as Handle);
++                libc::munmap(address as Handle, bytes);
++            }
+             #[cfg(windows)]
+             for &(address, bytes) in self.host_mappings.iter().rev() {
+                 (self.driver.unmap)(address, bytes);

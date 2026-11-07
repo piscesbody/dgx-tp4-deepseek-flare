@@ -1,0 +1,1218 @@
+From 500580b4a00ec64b3cd6a29330d9a728577b453b Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Javier=20L=C3=B3pez?=
+ <59578422+javieratomic@users.noreply.github.com>
+Date: Wed, 28 Oct 2026 00:31:00 +0100
+Subject: [PATCH 1/4] Hash package payload sources on parallel readers
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Publication hashed every rank and shared payload source serially inside
+the ordered install loops, so one synchronous reader left NVMe queues
+idle. A "Verify payload sources" pass now hashes all sources first on up
+to eight workers, largest first, and the ordered loops only check that a
+source was hashed. When a cached object is the very file span that was
+just hashed (same device, inode, offset, and length), its second hash is
+skipped; any other cached object is still hashed before it is linked.
+Sources reused from cached weights are not hashed, as before.
+
+Validation: helios tests with runtime-package,server on aarch64 CPU
+(1179 passed, 24 ignored; the only failures are 7 server::protocol tests that also fail on main),
+including the corrupted-source and corrupted-cache rejection tests.
+
+Measured on three GB10 nodes (DeepSeek V4.1 TP3, same recipe flags and
+cold forward cache): "Verify and publish shared data" took 645.2 s with
+this change against 863.7 s on ca1f960e, and "Export native packages"
+1855.3 s against 2578.6 s. The package served normally.
+
+Design-Signed-Off-By: Claude Opus 5.5; design-review=1c01
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Javier López <59578422+javieratomic@users.noreply.github.com>
+---
+ helios/src/package/export.rs | 149 ++++++++++++++++++++++++++++++++---
+ 1 file changed, 137 insertions(+), 12 deletions(-)
+
+diff --git a/helios/src/package/export.rs b/helios/src/package/export.rs
+index 1caf74092..e8aa865ae 100644
+--- a/helios/src/package/export.rs
++++ b/helios/src/package/export.rs
+@@ -373,6 +373,24 @@ fn publish_inner(
+     let mut published: BTreeMap<PayloadId, PublishedPayload> = BTreeMap::new();
+     let mut locations = Vec::new();
+     let mut located: BTreeMap<PayloadId, ()> = BTreeMap::new();
++    // Hash every payload source concurrently before the ordered publication loops below; they
++    // then only compare identities. Sources reused from cached weights are not hashed at all.
++    let verified = if weights.is_some() {
++        VerifiedSources::default()
++    } else {
++        let sources: Vec<&PublishPayload> = request
++            .deployments
++            .iter()
++            .flat_map(|deployment| {
++                deployment.ranks.iter().flat_map(|rank| rank.payloads.iter()).chain(deployment.payloads.iter())
++            })
++            .collect();
++        let total = sources.iter().map(|payload| payload.nbytes()).sum();
++        let phase = progress.phase("Verify payload sources", Some(total));
++        let verified = VerifiedSources::hash(&sources, &phase)?;
++        phase.finish(format!("{total} source bytes verified by {} workers", verified.workers));
++        verified
++    };
+     let mut primary: Vec<(String, Vec<u8>)> = Vec::new();
+     let directory = match &destination {
+         Destination::Directory(path) => path.to_path_buf(),
+@@ -583,13 +601,14 @@ fn publish_inner(
+                     reused_bytes += payload.nbytes();
+                     located.insert(id, ());
+                 } else if located.contains_key(&id) {
+-                    verify_payload_source(payload)?;
++                    verified.check(payload)?;
+                 } else {
+-                    install_payload(
++                    install_payload_verified(
+                         payload,
+                         &mut destination,
+                         &mut locations,
+                         request.no_weights,
++                        &verified,
+                     )?;
+                     located.insert(id, ());
+                 }
+@@ -631,13 +650,14 @@ fn publish_inner(
+                 reused_bytes += payload.nbytes();
+                 located.insert(id, ());
+             } else if located.contains_key(&id) {
+-                verify_payload_source(payload)?;
++                verified.check(payload)?;
+             } else {
+-                install_payload(
++                install_payload_verified(
+                     payload,
+                     &mut destination,
+                     &mut locations,
+                     request.no_weights,
++                    &verified,
+                 )?;
+                 located.insert(id, ());
+             }
+@@ -1004,6 +1024,91 @@ fn verify_payload_source(payload: &PublishPayload) -> Result<PayloadId, crate::E
+     Ok(actual)
+ }
+ 
++/// Payload sources whose bytes already hashed to their assigned identity, keyed by address.
++#[derive(Default)]
++struct VerifiedSources {
++    sources: std::collections::HashSet<usize>,
++    workers: usize,
++}
++
++const MAX_SOURCE_VERIFY_WORKERS: usize = 8;
++
++impl VerifiedSources {
++    /// Hash `payloads` on parallel readers: one synchronous reader leaves NVMe queues idle.
++    fn hash(payloads: &[&PublishPayload], phase: &crate::startup::Phase) -> Result<Self, crate::Error> {
++        use std::sync::Mutex;
++        use std::sync::atomic::{AtomicUsize, Ordering};
++
++        let workers = std::thread::available_parallelism()
++            .map_or(1, |workers| workers.get())
++            .min(MAX_SOURCE_VERIFY_WORKERS)
++            .min(payloads.len());
++        // Largest first, so the last worker does not start a long payload alone.
++        let mut order: Vec<usize> = (0..payloads.len()).collect();
++        order.sort_by_key(|&index| std::cmp::Reverse(payloads[index].nbytes()));
++        let cursor = AtomicUsize::new(0);
++        let failure: Mutex<Option<crate::Error>> = Mutex::new(None);
++        let mut spawn_error = None;
++        std::thread::scope(|scope| {
++            for _ in 0..workers {
++                let worker = std::thread::Builder::new().spawn_scoped(scope, || loop {
++                    if failure.lock().expect("source verification mutex").is_some() {
++                        break;
++                    }
++                    let Some(&index) = order.get(cursor.fetch_add(1, Ordering::Relaxed)) else {
++                        break;
++                    };
++                    let payload = payloads[index];
++                    if let Err(error) = verify_payload_source(payload) {
++                        failure.lock().expect("source verification mutex").get_or_insert(error);
++                        break;
++                    }
++                    phase.advance_bytes(payload.nbytes());
++                });
++                if let Err(error) = worker {
++                    spawn_error = Some(error);
++                    break;
++                }
++            }
++        });
++        if let Some(error) = spawn_error {
++            return Err(invalid(format!("spawn payload source verifier: {error}")));
++        }
++        if let Some(error) = failure.into_inner().expect("source verification mutex") {
++            return Err(error);
++        }
++        Ok(Self {
++            sources: payloads.iter().map(|payload| *payload as *const PublishPayload as usize).collect(),
++            workers,
++        })
++    }
++
++    fn check(&self, payload: &PublishPayload) -> Result<PayloadId, crate::Error> {
++        if self.sources.contains(&(payload as *const PublishPayload as usize)) {
++            return Ok(payload.id);
++        }
++        verify_payload_source(payload)
++    }
++}
++
++/// Whether two slices name the same bytes of the same file, so one hash covers both.
++#[cfg(unix)]
++fn same_bytes(left: &Slice, right: &Slice) -> bool {
++    use std::os::unix::fs::MetadataExt;
++    if left.offset() != right.offset() || left.len() != right.len() {
++        return false;
++    }
++    match (left.file().metadata(), right.file().metadata()) {
++        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
++        _ => false,
++    }
++}
++
++#[cfg(not(unix))]
++fn same_bytes(_left: &Slice, _right: &Slice) -> bool {
++    false
++}
++
+ /// Positional reader over a pinned safetensors payload slice.
+ struct SliceReader<'a> {
+     slice: &'a Slice,
+@@ -1081,11 +1186,22 @@ fn reuse_weight(
+     Ok(true)
+ }
+ 
++#[cfg(test)]
+ fn install_payload(
+     payload: &PublishPayload,
+     destination: &mut Destination<'_>,
+     locations: &mut Vec<wire::PayloadLocation>,
+     no_weights: bool,
++) -> Result<PayloadId, crate::Error> {
++    install_payload_verified(payload, destination, locations, no_weights, &VerifiedSources::default())
++}
++
++fn install_payload_verified(
++    payload: &PublishPayload,
++    destination: &mut Destination<'_>,
++    locations: &mut Vec<wire::PayloadLocation>,
++    no_weights: bool,
++    verified: &VerifiedSources,
+ ) -> Result<PayloadId, crate::Error> {
+     // Only stored weight bytes must already exist. Initial state, frontend
+     // assets, and compressed executable resources (kernels/graphs) are installed
+@@ -1094,7 +1210,7 @@ fn install_payload(
+         payload.role,
+         wire::PayloadRole::Weights | wire::PayloadRole::TunedWeights
+     ) {
+-        verify_payload_source(payload)?;
++        verified.check(payload)?;
+         match destination {
+             Destination::Cache(root, staging) => {
+                 let object = root.payload(payload.id)?.ok_or_else(|| {
+@@ -1109,9 +1225,9 @@ fn install_payload(
+                         payload.id
+                     )));
+                 }
+-                // The object name is not evidence: hash the pinned cached bytes.
+-                let cached = object.slice().digest()?;
+-                if cached != payload.id {
++                // The object name is not evidence: hash the pinned cached bytes, unless they are
++                // the very source bytes already hashed against this identity.
++                if !same_bytes(object.slice(), &payload.source) && object.slice().digest()? != payload.id {
+                     return Err(invalid(format!(
+                         "cached payload {} bytes do not match their identity",
+                         payload.id
+@@ -1133,7 +1249,7 @@ fn install_payload(
+             }
+         }
+     } else {
+-        install_payload_bytes(payload, destination)?;
++        install_payload_bytes_verified(payload, destination, verified)?;
+         locations.push(wire::PayloadLocation {
+             payload_id: payload.id.as_bytes().to_vec(),
+             file: payload.relative.clone(),
+@@ -1165,7 +1281,15 @@ fn install_payload_bytes(
+     payload: &PublishPayload,
+     destination: &mut Destination<'_>,
+ ) -> Result<(), crate::Error> {
+-    verify_payload_source(payload)?;
++    install_payload_bytes_verified(payload, destination, &VerifiedSources::default())
++}
++
++fn install_payload_bytes_verified(
++    payload: &PublishPayload,
++    destination: &mut Destination<'_>,
++    verified: &VerifiedSources,
++) -> Result<(), crate::Error> {
++    verified.check(payload)?;
+     match destination {
+         Destination::Directory(root) => {
+             write_verified_companion(root, &payload.relative, payload)?;
+@@ -1183,8 +1307,9 @@ fn install_payload_bytes(
+                         )));
+                     }
+                     // The object name is not evidence: a warm hit must also
+-                    // validate the cached bytes before linking them.
+-                    if object.slice().digest()? != payload.id {
++                    // validate the cached bytes before linking them, unless they are
++                    // the very source bytes already hashed against this identity.
++                    if !same_bytes(object.slice(), &payload.source) && object.slice().digest()? != payload.id {
+                         return Err(invalid(format!(
+                             "cached payload {} bytes do not match their identity",
+                             payload.id
+
+From 142993bbb8c72e0866765b8fee407c7de3dee0a5 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Javier=20L=C3=B3pez?=
+ <59578422+javieratomic@users.noreply.github.com>
+Date: Wed, 28 Oct 2026 00:31:14 +0100
+Subject: [PATCH 2/4] Insert missing shared payloads into the package cache
+ concurrently
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A DeepSeek V4.1 TP3 export on three GB10 nodes spent 645 s in "Verify
+and publish shared data" for 202.8 GB, mostly two Engram tables of about
+91.6 GiB each read from checkpoint spans. The ordered loop copied each
+payload into the cache and hashed the written object one at a time, with
+one process at about 50% CPU and the NVMe alternating between 670 MB/s
+read+write and 1 GB/s read-only.
+
+For cache publication, the shared payloads whose objects are missing are
+now inserted before the ordered loop on the same bounded, largest-first
+workers as the source verification pass. Each insertion is the loop's
+former miss path: check the source, Root::insert_payload, which hashes
+the stream as it is written and then the installed object, and compare
+the object identity. Payloads that are already located, reused cached
+weights, no-weights weights, already cached, or repeated identities are
+left to the ordered loop. The ordered loop still does all staging links,
+locations, catalog entries, and progress in declaration order; it finds
+the installed objects and skips a second hash only when the cached file
+is the same inode span this export installed and verified. Any other
+cached object is hashed as before. The first worker error stops
+scheduling and is returned after running insertions finish.
+
+Concurrent insert_payload calls for distinct identities use distinct
+transaction tokens, staging files, and per-object flock leases, and only
+share the publication lock in shared mode.
+
+Validation: helios tests with runtime-package,server on aarch64 CPU
+(1180 passed, 24 ignored, against 1179 for the parent; the only failures
+are 7 server::protocol tests that also fail on main); heliopause: 166 passed. The new
+test publishes four shared payloads (two weight tables, a repeated
+identity from another file, and an already cached state) into a cache
+and checks one verified object per identity, envelope, locations and
+catalog order equal to the serial directory publication, and rejection
+of a corrupted source both through the source pass and through the
+concurrent insertion when cached weights are reused.
+
+Measured on the same three GB10 nodes, model, recipe flags and cold forward
+cache: "Verify and publish shared data" took 426.9 s with this change,
+against 645.2 s for the parent and 863.7 s for ca1f960e; "Export native
+packages" took 1677.4 s, against 1855.3 s and 2578.6 s. That export also used
+16 transfer streams, which did not change the receive time (477.2 s against
+457.8 s). The package served normally.
+
+Limitations: one export measured per configuration. After a
+failure, payloads inserted by other workers remain as verified,
+unreferenced cache objects until collection; no entry is published.
+
+Design-Signed-Off-By: Claude Opus 5.5; design-review=1c01
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Javier López <59578422+javieratomic@users.noreply.github.com>
+---
+ helios/src/package/export.rs | 464 +++++++++++++++++++++++++++++++----
+ 1 file changed, 418 insertions(+), 46 deletions(-)
+
+diff --git a/helios/src/package/export.rs b/helios/src/package/export.rs
+index e8aa865ae..bda4f7aa7 100644
+--- a/helios/src/package/export.rs
++++ b/helios/src/package/export.rs
+@@ -375,7 +375,7 @@ fn publish_inner(
+     let mut located: BTreeMap<PayloadId, ()> = BTreeMap::new();
+     // Hash every payload source concurrently before the ordered publication loops below; they
+     // then only compare identities. Sources reused from cached weights are not hashed at all.
+-    let verified = if weights.is_some() {
++    let mut verified = if weights.is_some() {
+         VerifiedSources::default()
+     } else {
+         let sources: Vec<&PublishPayload> = request
+@@ -642,6 +642,33 @@ fn publish_inner(
+         }
+         let payload_bytes = deployment.payloads.iter().map(|payload| payload.nbytes()).sum();
+         let data_phase = progress.phase(if weights.is_some() { "Publish shared data" } else { "Verify and publish shared data" }, Some(payload_bytes));
++        // Copy the shared payloads the cache still lacks concurrently. The ordered loop below
++        // remains the only place that links, locates, and catalogs them, and finds these objects.
++        let mut installed = std::collections::HashSet::new();
++        if let Destination::Cache(root, _) = &destination {
++            let mut missing = Vec::new();
++            let mut seen = std::collections::BTreeSet::new();
++            for payload in &deployment.payloads {
++                let weight = matches!(
++                    payload.role,
++                    wire::PayloadRole::Weights | wire::PayloadRole::TunedWeights
++                );
++                let reused = weights.is_some_and(|objects| objects.iter().any(|object| object.id() == payload.id));
++                if located.contains_key(&payload.id)
++                    || (weight && (request.no_weights || reused))
++                    || !seen.insert(payload.id)
++                    || root.payload(payload.id)?.is_some()
++                {
++                    continue;
++                }
++                missing.push(payload);
++            }
++            if !missing.is_empty() {
++                data_phase.detail(format!("installing {} missing payloads", missing.len()));
++                verified.install(&missing, root, &data_phase)?;
++                installed.extend(missing.iter().map(|payload| source_address(payload)));
++            }
++        }
+         let mut reused_bytes = 0;
+         for payload in &deployment.payloads {
+             data_phase.detail(format!("{} ({} bytes)", payload.relative, payload.nbytes()));
+@@ -661,7 +688,9 @@ fn publish_inner(
+                 )?;
+                 located.insert(id, ());
+             }
+-            data_phase.advance_bytes(payload.nbytes());
++            if !installed.contains(&source_address(payload)) {
++                data_phase.advance_bytes(payload.nbytes());
++            }
+             let descriptor = wire::PayloadDescriptor {
+                 id: id.as_bytes().to_vec(),
+                 nbytes: payload.nbytes(),
+@@ -1024,71 +1053,132 @@ fn verify_payload_source(payload: &PublishPayload) -> Result<PayloadId, crate::E
+     Ok(actual)
+ }
+ 
+-/// Payload sources whose bytes already hashed to their assigned identity, keyed by address.
++/// Payload sources whose bytes already hashed to their assigned identity, keyed by address, and
++/// cache objects this export installed and verified ahead of the ordered publication loop.
+ #[derive(Default)]
+ struct VerifiedSources {
+     sources: std::collections::HashSet<usize>,
++    installed: BTreeMap<PayloadId, crate::package::cache::PayloadObject>,
+     workers: usize,
+ }
+ 
+ const MAX_SOURCE_VERIFY_WORKERS: usize = 8;
+ 
+-impl VerifiedSources {
+-    /// Hash `payloads` on parallel readers: one synchronous reader leaves NVMe queues idle.
+-    fn hash(payloads: &[&PublishPayload], phase: &crate::startup::Phase) -> Result<Self, crate::Error> {
+-        use std::sync::Mutex;
+-        use std::sync::atomic::{AtomicUsize, Ordering};
+-
+-        let workers = std::thread::available_parallelism()
+-            .map_or(1, |workers| workers.get())
+-            .min(MAX_SOURCE_VERIFY_WORKERS)
+-            .min(payloads.len());
+-        // Largest first, so the last worker does not start a long payload alone.
+-        let mut order: Vec<usize> = (0..payloads.len()).collect();
+-        order.sort_by_key(|&index| std::cmp::Reverse(payloads[index].nbytes()));
+-        let cursor = AtomicUsize::new(0);
+-        let failure: Mutex<Option<crate::Error>> = Mutex::new(None);
+-        let mut spawn_error = None;
+-        std::thread::scope(|scope| {
+-            for _ in 0..workers {
+-                let worker = std::thread::Builder::new().spawn_scoped(scope, || loop {
+-                    if failure.lock().expect("source verification mutex").is_some() {
+-                        break;
+-                    }
+-                    let Some(&index) = order.get(cursor.fetch_add(1, Ordering::Relaxed)) else {
+-                        break;
+-                    };
+-                    let payload = payloads[index];
+-                    if let Err(error) = verify_payload_source(payload) {
+-                        failure.lock().expect("source verification mutex").get_or_insert(error);
++fn source_address(payload: &PublishPayload) -> usize {
++    payload as *const PublishPayload as usize
++}
++
++/// Run `work` over `payloads` on parallel workers, largest first: one synchronous reader leaves
++/// NVMe queues idle, and the last worker should not start a long payload alone. The first error
++/// stops scheduling and is returned once running work drains. Returns the worker count and each
++/// result with its payload index.
++fn largest_first<T: Send>(
++    payloads: &[&PublishPayload],
++    work: impl Fn(&PublishPayload) -> Result<T, crate::Error> + Sync,
++) -> Result<(usize, Vec<(usize, T)>), crate::Error> {
++    use std::sync::Mutex;
++    use std::sync::atomic::{AtomicUsize, Ordering};
++
++    let workers = std::thread::available_parallelism()
++        .map_or(1, |workers| workers.get())
++        .min(MAX_SOURCE_VERIFY_WORKERS)
++        .min(payloads.len());
++    let mut order: Vec<usize> = (0..payloads.len()).collect();
++    order.sort_by_key(|&index| std::cmp::Reverse(payloads[index].nbytes()));
++    let cursor = AtomicUsize::new(0);
++    let failure: Mutex<Option<crate::Error>> = Mutex::new(None);
++    let results: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::with_capacity(payloads.len()));
++    let mut spawn_error = None;
++    std::thread::scope(|scope| {
++        for _ in 0..workers {
++            let worker = std::thread::Builder::new().spawn_scoped(scope, || loop {
++                if failure.lock().expect("payload worker mutex").is_some() {
++                    break;
++                }
++                let Some(&index) = order.get(cursor.fetch_add(1, Ordering::Relaxed)) else {
++                    break;
++                };
++                match work(payloads[index]) {
++                    Ok(value) => results.lock().expect("payload worker mutex").push((index, value)),
++                    Err(error) => {
++                        failure.lock().expect("payload worker mutex").get_or_insert(error);
+                         break;
+                     }
+-                    phase.advance_bytes(payload.nbytes());
+-                });
+-                if let Err(error) = worker {
+-                    spawn_error = Some(error);
+-                    break;
+                 }
++            });
++            if let Err(error) = worker {
++                spawn_error = Some(error);
++                break;
+             }
+-        });
+-        if let Some(error) = spawn_error {
+-            return Err(invalid(format!("spawn payload source verifier: {error}")));
+-        }
+-        if let Some(error) = failure.into_inner().expect("source verification mutex") {
+-            return Err(error);
+         }
++    });
++    if let Some(error) = spawn_error {
++        return Err(invalid(format!("spawn payload worker: {error}")));
++    }
++    if let Some(error) = failure.into_inner().expect("payload worker mutex") {
++        return Err(error);
++    }
++    Ok((workers, results.into_inner().expect("payload worker mutex")))
++}
++
++impl VerifiedSources {
++    /// Hash `payloads` against their assigned identities on parallel readers.
++    fn hash(payloads: &[&PublishPayload], phase: &crate::startup::Phase) -> Result<Self, crate::Error> {
++        let (workers, _) = largest_first(payloads, |payload| {
++            verify_payload_source(payload)?;
++            phase.advance_bytes(payload.nbytes());
++            Ok(())
++        })?;
+         Ok(Self {
+-            sources: payloads.iter().map(|payload| *payload as *const PublishPayload as usize).collect(),
++            sources: payloads.iter().map(|payload| source_address(payload)).collect(),
++            installed: BTreeMap::new(),
+             workers,
+         })
+     }
+ 
+     fn check(&self, payload: &PublishPayload) -> Result<PayloadId, crate::Error> {
+-        if self.sources.contains(&(payload as *const PublishPayload as usize)) {
++        if self.sources.contains(&source_address(payload)) {
+             return Ok(payload.id);
+         }
+         verify_payload_source(payload)
+     }
++
++    /// Insert cache objects for `payloads`, which have distinct identities absent from `root`,
++    /// on the parallel readers. Each runs the ordered loop's miss path: check the source, copy it
++    /// into the cache, and hash the written object against its identity. The ordered loop then
++    /// links these objects without hashing them again.
++    fn install(
++        &mut self,
++        payloads: &[&PublishPayload],
++        root: &crate::package::cache::Root,
++        phase: &crate::startup::Phase,
++    ) -> Result<(), crate::Error> {
++        let this = &*self;
++        let (_, objects) = largest_first(payloads, |payload| {
++            this.check(payload)?;
++            let object = root.insert_payload(payload.id, payload.nbytes(), payload.reader())?;
++            if object.id() != payload.id {
++                return Err(invalid(
++                    "cache payload identity differs from the signed identity",
++                ));
++            }
++            phase.advance_bytes(payload.nbytes());
++            Ok(object)
++        })?;
++        for (index, object) in objects {
++            // Each source was checked before it was copied.
++            self.sources.insert(source_address(payloads[index]));
++            self.installed.insert(object.id(), object);
++        }
++        Ok(())
++    }
++
++    /// Whether `object` is the file this export installed and hashed under its identity.
++    fn installed(&self, object: &crate::package::cache::PayloadObject) -> bool {
++        self.installed
++            .get(&object.id())
++            .is_some_and(|held| same_bytes(held.slice(), object.slice()))
++    }
+ }
+ 
+ /// Whether two slices name the same bytes of the same file, so one hash covers both.
+@@ -1308,8 +1398,12 @@ fn install_payload_bytes_verified(
+                     }
+                     // The object name is not evidence: a warm hit must also
+                     // validate the cached bytes before linking them, unless they are
+-                    // the very source bytes already hashed against this identity.
+-                    if !same_bytes(object.slice(), &payload.source) && object.slice().digest()? != payload.id {
++                    // the very source bytes already hashed against this identity or
++                    // the object this export installed and hashed.
++                    if !same_bytes(object.slice(), &payload.source)
++                        && !verified.installed(&object)
++                        && object.slice().digest()? != payload.id
++                    {
+                         return Err(invalid(format!(
+                             "cached payload {} bytes do not match their identity",
+                             payload.id
+@@ -2819,6 +2913,284 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&work);
+     }
+ 
++    #[test]
++    fn shared_payloads_install_concurrently_with_serial_bookkeeping() {
++        use crate::package::cache::Root;
++        use crate::package::protection::{self, Selection};
++        use crate::runtime_package::Publisher;
++        use ring::signature::KeyPair;
++
++        let work = scratch("shared-concurrent");
++        let source_dir = work.join("sources");
++        std::fs::create_dir_all(&source_dir).unwrap();
++        let write = |name: &str, bytes: &[u8]| {
++            let path = source_dir.join(name);
++            std::fs::write(&path, bytes).unwrap();
++            path
++        };
++        let pattern = |seed: u8, nbytes: usize| -> Vec<u8> {
++            (0..nbytes).map(|index| (index as u8).wrapping_mul(31).wrapping_add(seed)).collect()
++        };
++        let cubin = b"shared payload test cubin".to_vec();
++        let graph = b"shared payload test graph".to_vec();
++        let cubin_path = write("kernel.cubin", &cubin);
++        let graph_path = write("graph.bin", &graph);
++        // Two large weight tables, a second occurrence of the first from another file, and a
++        // state payload whose object is already cached before publication.
++        let table_a = pattern(1, 3 << 20);
++        let table_b = pattern(2, 2 << 20);
++        let state = pattern(3, 4096);
++        let (id_a, id_b, id_state) =
++            (PayloadId::of(&table_a), PayloadId::of(&table_b), PayloadId::of(&state));
++        let path_a = write("table-a.bin", &table_a);
++        let path_a_copy = write("table-a-copy.bin", &table_a);
++        let path_b = write("table-b.bin", &table_b);
++        let path_state = write("state.bin", &state);
++        let deployment_id = "sm120-tp1";
++        let shared = |role, name: &str, path: &Path, id| PublishPayload {
++            role,
++            relative: format!("deployments/{deployment_id}/shared/{name}.safetensors"),
++            source: pin_file(path, std::fs::metadata(path).unwrap().len()).unwrap(),
++            id,
++            tensor: None,
++        };
++        let rng = ring::rand::SystemRandom::new();
++        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
++        let key = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
++        let public_key: [u8; 32] = key.public_key().as_ref().try_into().unwrap();
++        let package_id = [23u8; 32];
++        let request = PublishRequest {
++            package: wire::PackageBody {
++                format_version: schema::FORMAT_VERSION,
++                package_id: package_id.to_vec(),
++                model_identity: "model".into(),
++                hardware_identity: "sm120".into(),
++                publisher: Some(wire::PublisherMetadata {
++                    namespace: "example".into(),
++                    official_source: "https://huggingface.co/example/model".into(),
++                    development: false,
++                    license_name: String::new(),
++                    license_link: String::new(),
++                    ranks: 1,
++                }),
++                frontend: Some(crate::runtime_package::wire::FrontendSettings::default()),
++                sampling_defaults: Some(
++                    crate::runtime_package::wire::DefaultSamplingParameters::default(),
++                ),
++                payloads: vec![],
++                assets: vec![],
++                deployments: vec![],
++            },
++            payloads: vec![],
++            deployments: vec![PublishDeployment {
++                body: wire::DeploymentBody {
++                    deployment_id: deployment_id.into(),
++                    architecture: vec![12, 0],
++                    tensor_parallel: 1,
++                    contract: Some(crate::runtime_package::wire::ServingContract::default()),
++                    cluster: None,
++                    rebuild: None,
++                    engram: None,
++                    payloads: vec![],
++                    ranks: vec![],
++                },
++                ranks: vec![PublishRank {
++                    body: wire::RankBody {
++                        rank: 0,
++                        deployment_id: deployment_id.into(),
++                        context: Some(crate::runtime_package::wire::Context::default()),
++                        allocations: vec![wire::Allocation {
++                            name: "storage".into(),
++                            nbytes: 1,
++                            alignment: 256,
++                            address: Some(0x1000),
++                            memory: 0,
++                            sizing: None,
++                            relocations: vec![],
++                        }],
++                        modules: vec![wire::Module {
++                            name: "kernel".into(),
++                            cubin: 0,
++                            globals: vec![],
++                        }],
++                        functions: vec![wire::Function {
++                            module: "kernel".into(),
++                            symbol: "decode".into(),
++                            parameter_sizes: vec![],
++                            attributes: vec![],
++                        }],
++                        graphs: vec![wire::Graph {
++                            name: "decode".into(),
++                            resource: 1,
++                            node_count: 1,
++                            edge_count: 0,
++                            functions: vec![0],
++                            ..Default::default()
++                        }],
++                        ..Default::default()
++                    },
++                    payloads: vec![],
++                    resources: vec![
++                        PublishResource {
++                            kind: wire::ExecutableKind::Cubin,
++                            path: cubin_path,
++                            nbytes: cubin.len() as u64,
++                        },
++                        PublishResource {
++                            kind: wire::ExecutableKind::Graph,
++                            path: graph_path,
++                            nbytes: graph.len() as u64,
++                        },
++                    ],
++                }],
++                payloads: vec![
++                    shared(wire::PayloadRole::InitialState, "state", &path_state, id_state),
++                    shared(wire::PayloadRole::Weights, "table-b", &path_b, id_b),
++                    shared(wire::PayloadRole::Weights, "table-a", &path_a, id_a),
++                    shared(wire::PayloadRole::Weights, "table-a-again", &path_a_copy, id_a),
++                ],
++            }],
++            package_id,
++            public_key,
++            accepted: "example".into(),
++            no_weights: false,
++        };
++        let publisher = Publisher {
++            name: "Example".into(),
++            namespace: "example".into(),
++            public_key,
++            development: false,
++        };
++        let shared_order = |directory: &Path| {
++            let metadata = crate::package::reader::Metadata::open(directory).unwrap();
++            let verified = protection::verify(
++                &metadata.envelope,
++                std::slice::from_ref(&publisher),
++                Selection::Deployment { deployment: 0, rank: None },
++            )
++            .unwrap();
++            let order: Vec<Vec<u8>> = verified
++                .deployment()
++                .unwrap()
++                .payloads
++                .iter()
++                .map(|descriptor| descriptor.id.clone())
++                .collect();
++            (metadata, order)
++        };
++        let blobs = |cache: &Path| {
++            std::fs::read_dir(cache.join("blobs"))
++                .unwrap()
++                .filter(|item| item.as_ref().unwrap().file_type().unwrap().is_file())
++                .count()
++        };
++
++        // The directory destination keeps the serial installation: the reference bookkeeping.
++        let directory = work.join("directory");
++        std::fs::create_dir_all(&directory).unwrap();
++        publish(&request, &key, Destination::Directory(&directory)).unwrap();
++        let (reference, reference_order) = shared_order(&directory);
++
++        let cache_dir = work.join("cache");
++        std::fs::create_dir_all(&cache_dir).unwrap();
++        let root = Root::open(&cache_dir).unwrap();
++        root.capture_payload(state.len() as u64, state.as_slice()).unwrap();
++        let mut staging = root.stage("model", "entry").unwrap();
++        publish(&request, &key, Destination::Cache(&root, &mut staging)).unwrap();
++        let entry = staging.commit().unwrap();
++        let (metadata, order) = shared_order(entry.directory());
++        // Signatures are deterministic, so equal envelopes mean equal bodies and catalogs.
++        assert_eq!(metadata.envelope, reference.envelope);
++        assert_eq!(metadata.locations, reference.locations);
++        let tail = order[order.len() - 4..].to_vec();
++        assert_eq!(order, reference_order);
++        let expected: Vec<Vec<u8>> =
++            [id_state, id_b, id_a, id_a].iter().map(|id| id.as_bytes().to_vec()).collect();
++        assert_eq!(tail, expected, "shared payloads must keep their declared catalog order");
++        // One object per identity: three shared payloads plus the kernel and graph companions.
++        assert_eq!(blobs(&cache_dir), 5);
++        for (id, bytes) in [(id_a, &table_a), (id_b, &table_b), (id_state, &state)] {
++            let object = root.payload(id).unwrap().unwrap();
++            assert_eq!(object.slice().digest().unwrap(), id);
++            let mut stored = Vec::new();
++            object.slice().copy_to(&mut stored).unwrap();
++            assert_eq!(&stored, bytes);
++        }
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::MetadataExt;
++            let object = root.payload(id_a).unwrap().unwrap();
++            let inode = std::fs::metadata(object.path()).unwrap().ino();
++            for name in ["table-a", "table-a-again"] {
++                let location = metadata
++                    .locations
++                    .locations
++                    .iter()
++                    .find(|location| location.file.ends_with(&format!("/{name}.safetensors")));
++                // Only the first occurrence is located; both names resolve to one object.
++                if let Some(location) = location {
++                    let linked = entry.directory().join(&location.file);
++                    assert_eq!(std::fs::metadata(linked).unwrap().ino(), inode);
++                }
++            }
++        }
++        drop(entry);
++
++        // A corrupted source still fails verification and installs nothing for it.
++        let fresh = pattern(4, 1 << 20);
++        let fresh_id = PayloadId::of(&fresh);
++        let fresh_path = write("fresh.bin", &fresh);
++        let mut corrupted = request;
++        corrupted.deployments[0]
++            .payloads
++            .push(shared(wire::PayloadRole::Weights, "fresh", &fresh_path, fresh_id));
++        std::fs::write(&fresh_path, vec![0x5a; fresh.len()]).unwrap();
++        let mut staging = root.stage("model", "corrupted").unwrap();
++        let error = publish(&corrupted, &key, Destination::Cache(&root, &mut staging)).unwrap_err();
++        assert!(error.to_string().contains("bytes do not match the assigned identity"), "{error}");
++        assert!(root.payload(fresh_id).unwrap().is_none());
++        drop(staging);
++
++        // Reusing cached weights skips the source pass, so the concurrent insertion itself must
++        // check the fresh shared source before copying it.
++        let object_a = root.payload(id_a).unwrap().unwrap();
++        let object_b = root.payload(id_b).unwrap().unwrap();
++        let mut reuse = corrupted;
++        let fresh_state = reuse.deployments[0].payloads.last_mut().unwrap();
++        fresh_state.role = wire::PayloadRole::InitialState;
++        for payload in &mut reuse.deployments[0].payloads {
++            if payload.id == id_a {
++                payload.source = object_a.slice().clone();
++            } else if payload.id == id_b {
++                payload.source = object_b.slice().clone();
++            }
++        }
++        let objects = [object_a.clone(), object_b.clone()];
++        let mut staging = root.stage("model", "reuse-corrupted").unwrap();
++        let error =
++            publish_reusing_cached_weights(&reuse, &key, Destination::Cache(&root, &mut staging), &objects)
++                .unwrap_err();
++        assert!(error.to_string().contains("bytes do not match the assigned identity"), "{error}");
++        assert!(root.payload(fresh_id).unwrap().is_none());
++        drop(staging);
++
++        std::fs::write(&fresh_path, &fresh).unwrap();
++        let mut staging = root.stage("model", "reuse").unwrap();
++        publish_reusing_cached_weights(&reuse, &key, Destination::Cache(&root, &mut staging), &objects)
++            .unwrap();
++        let entry = staging.commit().unwrap();
++        let (_, order) = shared_order(entry.directory());
++        assert_eq!(
++            order[order.len() - 5..].to_vec(),
++            [id_state, id_b, id_a, id_a, fresh_id].iter().map(|id| id.as_bytes().to_vec()).collect::<Vec<_>>()
++        );
++        let installed = root.payload(fresh_id).unwrap().unwrap();
++        assert_eq!(installed.slice().digest().unwrap(), fresh_id);
++        assert_eq!(blobs(&cache_dir), 6);
++        drop((entry, installed, objects, object_a, object_b, root));
++        let _ = std::fs::remove_dir_all(&work);
++    }
++
+     #[test]
+     fn duplicate_payload_paths_are_rejected() {
+         let source = scratch("a-source");
+
+From a1e6acd6439beebe59c4462c84283acf7c82a4bc Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Javier=20L=C3=B3pez?=
+ <59578422+javieratomic@users.noreply.github.com>
+Date: Fri, 30 Oct 2026 13:17:38 +0100
+Subject: [PATCH 3/4] Verify cached shared payloads on the parallel workers
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Shared payloads whose objects are already cached were skipped by the
+concurrent pass and hashed one at a time in the ordered loop. When an
+export republishes Engram tables that a previous export already cached,
+this hashes about 200 GB on one reader.
+
+Run the ordered loop's whole cache path on the parallel workers: hash a
+cached object against its identity unless it is the very source span,
+or insert a missing one. The ordered loop links these objects without
+hashing them again.
+
+Signed-off-by: Javier López <59578422+javieratomic@users.noreply.github.com>
+Design-Signed-Off-By: Claude Opus 5.5; design-review=1c01
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ helios/src/package/export.rs | 91 +++++++++++++++++++++++++++---------
+ 1 file changed, 68 insertions(+), 23 deletions(-)
+
+diff --git a/helios/src/package/export.rs b/helios/src/package/export.rs
+index bda4f7aa7..c91019a4b 100644
+--- a/helios/src/package/export.rs
++++ b/helios/src/package/export.rs
+@@ -642,11 +642,12 @@ fn publish_inner(
+         }
+         let payload_bytes = deployment.payloads.iter().map(|payload| payload.nbytes()).sum();
+         let data_phase = progress.phase(if weights.is_some() { "Publish shared data" } else { "Verify and publish shared data" }, Some(payload_bytes));
+-        // Copy the shared payloads the cache still lacks concurrently. The ordered loop below
+-        // remains the only place that links, locates, and catalogs them, and finds these objects.
++        // Verify cached shared payloads and copy the ones the cache still lacks concurrently. The
++        // ordered loop below remains the only place that links, locates, and catalogs them, and
++        // finds these objects already verified.
+         let mut installed = std::collections::HashSet::new();
+         if let Destination::Cache(root, _) = &destination {
+-            let mut missing = Vec::new();
++            let mut pending = Vec::new();
+             let mut seen = std::collections::BTreeSet::new();
+             for payload in &deployment.payloads {
+                 let weight = matches!(
+@@ -657,16 +658,15 @@ fn publish_inner(
+                 if located.contains_key(&payload.id)
+                     || (weight && (request.no_weights || reused))
+                     || !seen.insert(payload.id)
+-                    || root.payload(payload.id)?.is_some()
+                 {
+                     continue;
+                 }
+-                missing.push(payload);
++                pending.push(payload);
+             }
+-            if !missing.is_empty() {
+-                data_phase.detail(format!("installing {} missing payloads", missing.len()));
+-                verified.install(&missing, root, &data_phase)?;
+-                installed.extend(missing.iter().map(|payload| source_address(payload)));
++            if !pending.is_empty() {
++                data_phase.detail(format!("installing {} shared payloads", pending.len()));
++                verified.install(&pending, root, &data_phase)?;
++                installed.extend(pending.iter().map(|payload| source_address(payload)));
+             }
+         }
+         let mut reused_bytes = 0;
+@@ -1054,7 +1054,7 @@ fn verify_payload_source(payload: &PublishPayload) -> Result<PayloadId, crate::E
+ }
+ 
+ /// Payload sources whose bytes already hashed to their assigned identity, keyed by address, and
+-/// cache objects this export installed and verified ahead of the ordered publication loop.
++/// cache objects this export installed or hashed ahead of the ordered publication loop.
+ #[derive(Default)]
+ struct VerifiedSources {
+     sources: std::collections::HashSet<usize>,
+@@ -1143,10 +1143,11 @@ impl VerifiedSources {
+         verify_payload_source(payload)
+     }
+ 
+-    /// Insert cache objects for `payloads`, which have distinct identities absent from `root`,
+-    /// on the parallel readers. Each runs the ordered loop's miss path: check the source, copy it
+-    /// into the cache, and hash the written object against its identity. The ordered loop then
+-    /// links these objects without hashing them again.
++    /// Resolve cache objects for `payloads`, which have distinct identities, on the parallel
++    /// readers. Each runs the ordered loop's cache path: check the source, then hash a cached
++    /// object against its identity unless it is the very source span, or copy the source into the
++    /// cache and hash the written object. The ordered loop then links these objects without
++    /// hashing them again.
+     fn install(
+         &mut self,
+         payloads: &[&PublishPayload],
+@@ -1156,24 +1157,47 @@ impl VerifiedSources {
+         let this = &*self;
+         let (_, objects) = largest_first(payloads, |payload| {
+             this.check(payload)?;
+-            let object = root.insert_payload(payload.id, payload.nbytes(), payload.reader())?;
+-            if object.id() != payload.id {
+-                return Err(invalid(
+-                    "cache payload identity differs from the signed identity",
+-                ));
+-            }
++            let object = match root.payload(payload.id)? {
++                Some(object) => {
++                    if object.length() != payload.nbytes() {
++                        return Err(invalid(format!(
++                            "cached payload {} length differs from its declaration",
++                            payload.id
++                        )));
++                    }
++                    if !same_bytes(object.slice(), &payload.source)
++                        && object.slice().digest()? != payload.id
++                    {
++                        return Err(invalid(format!(
++                            "cached payload {} bytes do not match their identity",
++                            payload.id
++                        )));
++                    }
++                    object
++                }
++                None => {
++                    let object =
++                        root.insert_payload(payload.id, payload.nbytes(), payload.reader())?;
++                    if object.id() != payload.id {
++                        return Err(invalid(
++                            "cache payload identity differs from the signed identity",
++                        ));
++                    }
++                    object
++                }
++            };
+             phase.advance_bytes(payload.nbytes());
+             Ok(object)
+         })?;
+         for (index, object) in objects {
+-            // Each source was checked before it was copied.
++            // Each source was checked before its object was resolved.
+             self.sources.insert(source_address(payloads[index]));
+             self.installed.insert(object.id(), object);
+         }
+         Ok(())
+     }
+ 
+-    /// Whether `object` is the file this export installed and hashed under its identity.
++    /// Whether `object` is the file this export installed or hashed under its identity.
+     fn installed(&self, object: &crate::package::cache::PayloadObject) -> bool {
+         self.installed
+             .get(&object.id())
+@@ -3187,7 +3211,28 @@ mod tests {
+         let installed = root.payload(fresh_id).unwrap().unwrap();
+         assert_eq!(installed.slice().digest().unwrap(), fresh_id);
+         assert_eq!(blobs(&cache_dir), 6);
+-        drop((entry, installed, objects, object_a, object_b, root));
++        drop((entry, installed, objects, object_a, object_b));
++
++        // A cached object is hashed by the concurrent pass before it is linked: corrupting the
++        // cached state in place fails publication although its source is intact.
++        let state_object = root.payload(id_state).unwrap().unwrap();
++        let state_path = state_object.path().to_path_buf();
++        let state_end = (state_object.slice().offset() + state_object.slice().len()) as usize;
++        drop(state_object);
++        let mut permissions = std::fs::metadata(&state_path).unwrap().permissions();
++        #[allow(clippy::permissions_set_readonly_false)]
++        permissions.set_readonly(false);
++        std::fs::set_permissions(&state_path, permissions).unwrap();
++        let mut stored = std::fs::read(&state_path).unwrap();
++        stored[state_end - 1] ^= 0xff;
++        std::fs::write(&state_path, &stored).unwrap();
++        let mut staging = root.stage("model", "corrupted-cache").unwrap();
++        let error = publish(&reuse, &key, Destination::Cache(&root, &mut staging)).unwrap_err();
++        assert!(
++            error.to_string().contains(&format!("cached payload {id_state} bytes do not match their identity")),
++            "{error}"
++        );
++        drop((staging, root));
+         let _ = std::fs::remove_dir_all(&work);
+     }
+ 
+
+From e66d772cf93ee3d8e318770707b2e1d7cc7107ab Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Javier=20L=C3=B3pez?=
+ <59578422+javieratomic@users.noreply.github.com>
+Date: Fri, 30 Oct 2026 17:14:01 +0100
+Subject: [PATCH 4/4] Read payload blocks ahead of the digest on parallel
+ readers
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A slice digest read 1 MiB and then hashed it, so the hashing core waited on
+storage for part of every block and one payload hashed at under half of what
+SHA-256 sustains on one core. Slices of 32 MiB or more now hash in order while
+four positional readers fetch interleaved 8 MiB blocks ahead, holding at most
+64 MiB per digest. Smaller slices keep the single-buffer loop. Publication
+sources use the same slice digest instead of their own serial reader.
+
+Signed-off-by: Javier López <59578422+javieratomic@users.noreply.github.com>
+Design-Signed-Off-By: Claude Opus 5.5; design-review=1c01
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ helios/src/package/container.rs | 98 +++++++++++++++++++++++++++++++++
+ helios/src/package/export.rs    |  2 +-
+ 2 files changed, 99 insertions(+), 1 deletion(-)
+
+diff --git a/helios/src/package/container.rs b/helios/src/package/container.rs
+index 34131b1d2..37dd18b6f 100644
+--- a/helios/src/package/container.rs
++++ b/helios/src/package/container.rs
+@@ -38,6 +38,13 @@ pub const MAX_HEADER: u64 = 128 << 20;
+ pub const MAX_TENSORS: usize = 1 << 20;
+ /// Bounded streaming buffer for payload copies and digests.
+ pub const IO_CHUNK: usize = 1 << 20;
++/// Block size the digest readers fetch ahead of the hasher.
++const DIGEST_BLOCK: usize = 8 << 20;
++/// Positional readers feeding one digest. A single synchronous reader leaves the hasher waiting
++/// on storage for about half of each block, and SHA-256 on one core outpaces one reader.
++const DIGEST_READERS: usize = 4;
++/// Blocks each digest reader may hold, bounding one digest's buffers to 64 MiB.
++const DIGEST_LANE_BLOCKS: usize = 2;
+ /// Maximum bytes in one relative package path.
+ pub const MAX_PATH: usize = 1024;
+ 
+@@ -183,6 +190,9 @@ impl Slice {
+         &self,
+         progress: Option<&crate::package::progress::AcquisitionProgress>,
+     ) -> Result<PayloadId> {
++        if self.length >= (DIGEST_READERS * DIGEST_BLOCK) as u64 {
++            return self.digest_read_ahead(progress);
++        }
+         let mut context = digest::Context::new(&digest::SHA256);
+         let mut buffer = vec![0u8; IO_CHUNK];
+         let mut offset = 0;
+@@ -197,6 +207,62 @@ impl Slice {
+         }
+         Ok(PayloadId::from_digest(context.finish()))
+     }
++    /// Hashes blocks in order while `DIGEST_READERS` threads read ahead: block `b` comes from
++    /// reader `b % DIGEST_READERS`, so each reader's channel already yields its blocks in order.
++    /// When hashing stops early, dropping the channels ends the readers before the scope joins.
++    fn digest_read_ahead(
++        &self,
++        progress: Option<&crate::package::progress::AcquisitionProgress>,
++    ) -> Result<PayloadId> {
++        use std::sync::mpsc::sync_channel;
++        let block = DIGEST_BLOCK as u64;
++        let blocks = self.length.div_ceil(block);
++        std::thread::scope(|scope| {
++            let mut lanes = Vec::with_capacity(DIGEST_READERS);
++            for first in 0..DIGEST_READERS as u64 {
++                let (fill, filled) = sync_channel::<Result<(Vec<u8>, usize)>>(DIGEST_LANE_BLOCKS);
++                let (recycle, spare) = sync_channel::<Vec<u8>>(DIGEST_LANE_BLOCKS);
++                for _ in 0..DIGEST_LANE_BLOCKS {
++                    recycle
++                        .send(vec![0u8; DIGEST_BLOCK])
++                        .expect("digest lane has room");
++                }
++                std::thread::Builder::new()
++                    .name("payload-digest".into())
++                    .spawn_scoped(scope, move || {
++                        let mut index = first;
++                        while index < blocks {
++                            let Ok(mut buffer) = spare.recv() else { return };
++                            let offset = index * block;
++                            let count = (self.length - offset).min(block) as usize;
++                            let read = self
++                                .read_at(offset, &mut buffer[..count])
++                                .map(|()| (buffer, count));
++                            let failed = read.is_err();
++                            if fill.send(read).is_err() || failed {
++                                return;
++                            }
++                            index += DIGEST_READERS as u64;
++                        }
++                    })
++                    .map_err(|e| io("spawn payload digest reader", e))?;
++                lanes.push((filled, recycle));
++            }
++            let mut context = digest::Context::new(&digest::SHA256);
++            for index in 0..blocks {
++                let (filled, recycle) = &lanes[(index % DIGEST_READERS as u64) as usize];
++                let (buffer, count) = filled
++                    .recv()
++                    .map_err(|_| invalid("payload digest reader stopped"))??;
++                context.update(&buffer[..count]);
++                if let Some(progress) = progress {
++                    progress.record_verification_bytes(count as u64);
++                }
++                let _ = recycle.send(buffer);
++            }
++            Ok(PayloadId::from_digest(context.finish()))
++        })
++    }
+ }
+ 
+ /// Parsed, validated container header with pinned file access.
+@@ -1207,6 +1273,38 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn read_ahead_digest_matches_one_pass_hash() {
++        let scratch = Scratch::new("read-ahead");
++        // Past the read-ahead threshold, with a partial last block and a nonzero slice offset.
++        let length = DIGEST_READERS * DIGEST_BLOCK + DIGEST_BLOCK / 2 + 4099;
++        let payload: Vec<u8> = (0..length as u64)
++            .map(|value| (value * 2654435761 >> 13) as u8)
++            .collect();
++        let (_, container) = container_with(&scratch, "large.safetensors", &payload);
++        let slice = container.tensor(COMPANION_TENSOR).unwrap();
++        assert!(slice.offset() > 0);
++        assert_eq!(
++            slice.digest().unwrap().as_bytes(),
++            digest::digest(&digest::SHA256, &payload).as_ref()
++        );
++    }
++
++    #[test]
++    fn read_ahead_digest_reports_a_short_file() {
++        let scratch = Scratch::new("read-ahead-short");
++        let length = DIGEST_READERS * DIGEST_BLOCK + 1;
++        let (path, container) = container_with(&scratch, "short.safetensors", &vec![3u8; length]);
++        let slice = container.tensor(COMPANION_TENSOR).unwrap();
++        fs::OpenOptions::new()
++            .write(true)
++            .open(&path)
++            .unwrap()
++            .set_len(slice.offset() + DIGEST_BLOCK as u64)
++            .unwrap();
++        assert!(slice.digest().is_err());
++    }
++
+     #[test]
+     fn duplicate_header_keys_are_rejected() {
+         let scratch = Scratch::new("duplicate");
+diff --git a/helios/src/package/export.rs b/helios/src/package/export.rs
+index c91019a4b..1a590f5da 100644
+--- a/helios/src/package/export.rs
++++ b/helios/src/package/export.rs
+@@ -1038,7 +1038,7 @@ impl PublishPayload {
+     }
+ 
+     fn digest(&self) -> Result<PayloadId, crate::Error> {
+-        hash_reader(self.reader(), self.nbytes())
++        self.source.digest()
+     }
+ }
+ 
