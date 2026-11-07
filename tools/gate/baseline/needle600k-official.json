@@ -1,0 +1,23 @@
+{
+ "seed": "needle-20261030",
+ "base": "https://api.deepseek.com",
+ "form": "r1",
+ "form_limit": 600000,
+ "rows": [
+  {
+   "target_tokens": 600000,
+   "est_tokens": 599992,
+   "magic": "7a021fe4",
+   "prompt_tokens": 394714,
+   "completion_tokens": 5,
+   "elapsed_s": 6.79,
+   "answer_head": "7a021fe4",
+   "status": "PASS",
+   "pass": true
+  }
+ ],
+ "n_pass": 1,
+ "n_fail": 0,
+ "n_skip": 0,
+ "gate_pass": true
+}
