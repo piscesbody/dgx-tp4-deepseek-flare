@@ -4,7 +4,11 @@
 
 ## Unreleased
 
-（空——下一版条目写在这里）
+### Added — AI 一次性部署优化（v1.1 候选）
+- **pilot 编排器**（tools/pilot/）：11 阶段状态机（status/next/run/verify/report）；CONFIRM_HUMAN 确认门（exit 3）；远端长任务 setsid 防护；自建 SHA 锚策略（复刻对齐判据=质量门数字）
+- **AI-RUNBOOK.md**：工具无关 agent 契约（唯一执行方式/退出码协议/排障协议/禁止事项）；CLAUDE.md/AGENTS.md 入口指针
+- **部署件补齐**：import 体检（防缺模块烧 GPU 调优）、导出前置四断言、promote-pkg/preseed-cache、heliopause 冷启动自建、内核 64k 安装脚本（高危确认门+回滚锚）、固件 check/刷写分离、rdma-smoke、GSM8K 自转器、SSH 跳板配置生成
+- **P0 断链修复**：boot 模板路径+三护栏、量具坏引用、pgrep 守卫现名、RFC5737 行首漏检、**站点 CX7 补丁文件落地**（真实 972e28e4 基底验证过）、上游 clone URL
 
 ## v1.0.0-rc — 2026-11-07
 

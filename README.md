@@ -41,6 +41,14 @@
 
 C1 四格几何均值 86.5；c8（README 同款工具）210–218 tok/s；已知边界：128K prefill 较官方 README 低 ~10%。
 
+## AI 驱动部署（推荐路径）
+
+把仓库交给任意 AI agent（Claude Code / Codex / …），对它说一句：
+
+> 照 AI-RUNBOOK.md 部署到验收
+
+agent 会通过 `tools/pilot/pilot.sh` 状态机自主推进 11 个阶段（站点配置→预检→环网→内核 64k→固件→工具链→构建→导出→起服→质量门→浸泡）；高危动作（逐机重启/固件刷写）内置人工确认门（exit 3 = agent 必须先问你）；卡住时按 docs/70 排障树自愈，两次失败即向你求助。你只需要：填一次 `site/site.env`，以及回应确认门。
+
 ## 复刻路线
 
 **8 步 · 约 5–6 天**：站点配置 → [10 环网](docs/10-fabric.md) → [20 主机底座](docs/20-host-platform.md) → [30 源码与补丁](docs/30-upstream-patches.md) → [40 构建与导出](docs/40-build-export.md) → [50 部署启动](docs/50-deploy.md) → [60 验收](docs/60-gates.md) → [70 排障](docs/70-troubleshooting.md)。总览：[docs/00](docs/00-overview.md)。

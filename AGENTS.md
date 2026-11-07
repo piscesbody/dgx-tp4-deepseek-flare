@@ -2,6 +2,8 @@
 
 本仓库是 **4×DGX Spark（GB10）集群上 DeepSeek V4.1 Flash 1017 × Flare TP4 部署的复刻配方库**：从裸机基础环境到模型重导出、服务部署、质量门/性能门验收与版本治理。不包含模型权重与大二进制。
 
+> **部署任务（无论哪个 agent 工具）**：读 [AI-RUNBOOK.md](AI-RUNBOOK.md) 并只通过 `tools/pilot/pilot.sh` 驱动；退出码 3 = 必须问用户。
+
 ## 任务→必读文档表
 
 | 任务 | 必读 |
