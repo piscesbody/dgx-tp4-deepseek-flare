@@ -1,18 +1,49 @@
 #!/usr/bin/env bash
-# boot-cluster.sh.template — 现役 boot 命令模板（脱敏变量化）。
+# boot-cluster.sh.template — 现役 boot 命令模板（脱敏变量化 + 护栏内建）。
 # 源：20261106-upstream-rebase-2/boot-rebase-972e28e4.sh（2026-11-07 审计：原件无明文凭据，
-# 仅主机名/路径/集群名三处站点值；已审计 SHA 见 releases 收据 BOOT_SHA256 前缀 5b2b577e）。
-# 用法：cp 为 bin/boot-cluster.sh 并填 <...> 占位（或 source site.env 后使用 $TP4F_* 自动代入），
-#       在 node1 执行。前置：preseed-cache 已跑（docs/50 §boot 流程）。
+# 仅主机名/路径/集群名三处站点值；原件 SHA 见源集群收据 BOOT_SHA256 前缀 5b2b577e）。
+#
+# 用法：在 node1 上执行（建议经 pilot stage 8 调用）。前置：preseed-cache.sh 已跑、
+#       promote-pkg.sh 已把包提到 $TP4F_NODE_WORKROOT/package-current/。
+# 护栏（本模板内建，缺一拒绝执行）：
+#   G1 runtime/包存在性 + SHA256 断言（比对 deploy/state.json 记录的【本集群自建】SHA）
+#   G2 MemAvailable ≥ 30 GiB 等待门（KV 公式前提；「停服后 15s 就起服」是 KV 散布根因）
+#   G3 orbit.toml 备份（持久启动会重写它——源集群实录坑）
 set -euo pipefail
-LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../tools/lib" && pwd)"
-source "$LIB/site.sh"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"                 # tools/boot/ → 仓库根
+source "$ROOT/tools/lib/site.sh"
 
-BIN="$TP4F_NODE_WORKROOT/dist-current/flare"                       # runtime 二进制
-PKG_PRIMARY="$TP4F_NODE_WORKROOT/package-current/model.safetensors" # 导出包主件（preseed 后位置）
-
-# orbit run 会以 <node1-host>:<pkg路径> 形式引用 rank0 上的包主件——用 node1 主机名占位
+BIN="$TP4F_NODE_WORKROOT/dist-current/flare"
+PKG_PRIMARY="$TP4F_NODE_WORKROOT/package-current/model.safetensors"
+STATE="$ROOT/deploy/state.json"
 NODE1_HOST="${TP4F_NODE1_HOSTNAME:?site.env 需补 NODE1_HOSTNAME（node1 的 SSH 主机名）}"
+
+# ---- G1 存在性 + SHA 断言（对齐本集群自建收据，非源集群锚）----
+for f in "$BIN" "$PKG_PRIMARY"; do
+  [[ -f "$f" ]] || { echo "BOOT-REFUSED: 缺文件 $f（先跑 promote-pkg.sh / build_runtime）" >&2; exit 2; }
+done
+if [[ -f "$STATE" ]] && command -v python3 >/dev/null; then
+  EXPECT="$(python3 -c "import json;print(json.load(open('$STATE',encoding='utf-8')).get('selfBuiltRuntimeSHA256',''))" 2>/dev/null || true)"
+  if [[ -n "$EXPECT" ]]; then
+    ACTUAL="$(sha256sum "$BIN" | cut -d' ' -f1)"
+    [[ "$ACTUAL" == "$EXPECT" ]] || { echo "BOOT-REFUSED: runtime SHA 与本集群记录不符（act=${ACTUAL:0:16} exp=${EXPECT:0:16}）——重跑构建或更新 state.json" >&2; exit 2; }
+  fi
+fi
+
+# ---- G2 MemAvailable 等待门 ----
+AVAIL_KIB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+NEED_KIB=$((30 * 1024 * 1024))
+if [[ "$AVAIL_KIB" -lt "$NEED_KIB" ]]; then
+  echo "BOOT-REFUSED: MemAvailable $((AVAIL_KIB/1024/1024)) GiB < 30 GiB（内存红线：UMA 下 OOM=整机断电级。先停旧组/查占用，见 docs/70 §70.5.3）" >&2
+  exit 2
+fi
+
+# ---- G3 orbit.toml 备份（持久启动会重写）----
+ORBIT_TOML="$HOME/.config/flare/orbit.toml"
+if [[ -f "$ORBIT_TOML" ]]; then
+  cp -a "$ORBIT_TOML" "$ORBIT_TOML.bak.$(date +%Y%m%dT%H%M%S)"
+fi
 
 exec "$BIN" orbit run "$NODE1_HOST:$PKG_PRIMARY" \
   --cluster "$TP4F_ORBIT_CLUSTER" \

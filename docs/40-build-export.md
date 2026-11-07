@@ -317,7 +317,7 @@ DST="$HOME/.cache/flare/packages/${ID}-${LEN}"
 
 ### 40.7.2 promote 概念
 
-包缓存条目（`~/.cache/flare/packages/models/1017/<rev>`）**硬链提升**为工作目录的起服位（`pkg-master/<名>` → `pkg-serve/<serve>` 两级，`cp -al`），**保留缓存条目**——下一次同 plan 导出继续命中。禁 `mv`（40.3.4 纪律 6）；硬链包整组删（纪律 3）。
+包缓存条目（`~/.cache/flare/packages/models/1017/<rev>`）**硬链提升**为工作目录的起服位（`pkg-master/<名>` → `$TP4F_NODE_WORKROOT/package-current/（promote-pkg.sh 产物位，boot 模板同源）` 两级，`cp -al`），**保留缓存条目**——下一次同 plan 导出继续命中。禁 `mv`（40.3.4 纪律 6）；硬链包整组删（纪律 3）。
 
 ### 40.7.3 runtime 构建核验
 

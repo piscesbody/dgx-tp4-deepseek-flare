@@ -26,6 +26,14 @@
 - **分层边界**：host64 只动 `helios/src/runtime_package/host.rs` + `mod.rs`（宿主页映射，无算术/调度改动）；CX7 只动包分发/接入路径（不改推理算术）。两层都保持与上游可 diff。
 - **补丁代际**：站点两件随上游前进反复 rebase，提交号逐代更换、内容 range-diff 恒等价——`585159c9` 代 `e38242c7`/`c8192bd4`（=d2c06a45 语义）→ `87cc8c1e` 代 `c54cc440`/`e96d9233` → `972e28e4` 代 `254d0271`/`b422c57f`。**对齐以 `recipe.env` 的 `EFFECTIVE_SOURCE_COMMIT` 为准，不以旧代提交号为准**；判等价用 range-diff（30.2），不用 SHA 相等。
 
+## 30.1.0 上游仓库 clone
+
+```bash
+git clone https://github.com/NVIDIA/spark-local-inference.git source
+cd source && git switch -c rebase/upstream-972e28e4 972e28e4
+# 补丁按序施用（见 30.2）；本仓 patches/ 现含 host64-254d0271.patch 与 site-cx7-b422c57f.patch
+```
+
 ## 30.2 补丁适用法
 
 ### 30.2.1 本仓 patches/ 现状

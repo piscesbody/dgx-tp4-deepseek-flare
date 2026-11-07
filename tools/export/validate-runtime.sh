@@ -37,7 +37,7 @@ print(json.dumps(out))
 PY
 
 echo "--- 2/5 qeval 75 ---"
-python3 "$D/qeval_local.py" --key-file /dev/null --out-dir "$OUT" \
+python3 "$GATE_DIR/qeval_runner.py" --key-file /dev/null --out-dir "$OUT" \
   run "$LABEL" --url "$TP4F_API_URL/v1/chat/completions" --concurrency 1 2>&1 | tee "$OUT/qeval.log" | tail -6
 
 echo "--- 3/5 eqgate 18 ---"

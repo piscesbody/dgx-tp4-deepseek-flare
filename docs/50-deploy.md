@@ -5,15 +5,7 @@
 > | 小节 | 级别 | 依据 |
 > |---|---|---|
 > | 50.1 部署布局 | ✅/⚠️ 混合 | ✅ 目录约定沿用源集群已验证工作区布局与本仓脱敏脚本的路径常量；⚠️ 复刻集群按本节自建后未全链复验 |
-> | 50.2 boot 流程 | ✅/⚠️ 混合 | ✅ preseed→起服→health→SETTLE 全链在源集群停服窗实测（起服 16 min→50 s、毒化事故与 SETTLE 均实录）；⚠️ 本仓 boot 入口当前仅 `tools/boot/wait_health.sh`，完整 `boot-cluster.sh.template` 未随本仓提供（见 50.2.4） |
-> | 50.3 KV 池公式与内存红线 | ✅ 已在源集群验证 | 公式与等待门为 v0.23b 锚实测；KV 参考值为 2026-11-06 基座收据与四机重启窗实测；OOM 红线为用户令纪律 |
-> | 50.4 flare-agent | ✅ 已在源集群验证 | 上游快照文档（install/systemd user service/linger/controller.key 形态）+ 源集群四机现役核验（CPUAffinity 同核） |
-> | 50.5 orbit 组管理 | ✅/⚠️ 混合 | ✅ STOP 整组停止、orbit.toml 重写坑为 2026-11-06 重启窗实录；⚠️ 组名约定为本仓建议值，复刻自定 |
-> | 50.6 autoheal 与 fleet-watchdog | ✅/⚠️ 混合 | ✅ watchdog 层次与 GID 守卫为源集群部署回执；⚠️ 两件均为源集群站点工具，本仓未收录，复刻按概念自建 |
-> | 50.7 采样契约 | ✅ 已在源集群验证 | TOPP-PROBE 收据（2026-11-07） |
-> | 50.8 启动后快速验收 | ✅ 已在源集群验证 | 基座短验 + 重启窗复验流程 |
-
-前置：[docs/40](40-build-export.md) 已产出导出包并 promote 到起服位；环网/GID 状态见 [docs/10](10-fabric.md)；平台（内核 64k/固件/频率）见 [docs/20](20-host-platform.md)。
+> | 50.2 boot 流程 | ✅/⚠️ 混合 | ✅ preseed→起服→health→SETTLE 全链在源集群停服窗实测（起服 16 min→50 s、毒化事故与 SETTLE 均实录）；⚠️ 本仓 boot 入口当前仅 `tools/boot/wait_health.sh`，完整 `boot 模板位于 tools/boot/boot-cluster.sh.template（已内建 SHA 断言/内存等待门/orbit.toml 备份三护栏；promote 产物位统一为 $TP4F_NODE_WORKROOT/package-current/）。
 
 ## 50.1 部署布局
 

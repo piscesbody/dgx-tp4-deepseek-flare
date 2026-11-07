@@ -1,0 +1,319 @@
+From b422c57f38d1f38ee6e14a4de1530bdb41caed9a Mon Sep 17 00:00:00 2001
+From: site <site@dgx-spark.local>
+Date: Thu, 5 Nov 2026 10:18:15 +0800
+Subject: [PATCH] site: CX7 distribution admission robustness (d2c06a45)
+
+Drop stray local probe connections instead of failing the package source
+and fabric relay; prune finished source workers and bound admission by
+admitted slots with margin. Ported from the site v0.9 fix (d2c06a45)
+because upstream main still aborts package distribution when a local
+probe hits an ephemeral listener, killing every rank at startup.
+
+Validation: release flare build passed; boot verification pending on the
+new upstream base.
+
+Design-Signed-Off-By: Claude Fable 5; design-review=a38f
+---
+ flare/src/distribution.rs                 | 106 ++++++++++++++++++----
+ flare/src/fabric_transport.rs             |  55 +++++++++--
+ ignition/preparation/checkpoint_fabric.py |   2 +-
+ ignition/preparation/checkpoint_source.py |   3 +
+ 4 files changed, 139 insertions(+), 27 deletions(-)
+
+diff --git a/flare/src/distribution.rs b/flare/src/distribution.rs
+index d852489c..82064602 100644
+--- a/flare/src/distribution.rs
++++ b/flare/src/distribution.rs
+@@ -1026,6 +1026,7 @@ impl Source {
+         let channels = Arc::new(Channels::default());
+         let (stop, held) = (stopping.clone(), channels.clone());
+         let worker = thread::spawn(move || {
++            // Admitted (rank, stream) pairs bound the source; stray connections never enter.
+             let slots = Mutex::new(std::collections::HashSet::new());
+             thread::scope(|scope| -> Result<(), Failure> {
+                 let mut workers = Vec::new();
+@@ -1033,12 +1034,16 @@ impl Source {
+                 let mut error = None;
+                 while !stop.load(Ordering::Acquire) {
+                     if let Ok(Err(e)) = receiver.try_recv() {
++                        eprintln!("source-serve: worker failed: {e}");
+                         error = Some(e);
+                         break;
+                     }
++                    // Prune finished probe workers so they never count toward the bound;
++                    // keep a margin over the planned receivers for in-flight handshakes.
++                    workers.retain(|worker: &std::thread::ScopedJoinHandle<()>| !worker.is_finished());
+                     match listener.accept() {
+                         Ok((socket, _)) => {
+-                            if workers.len() >= (files.len() - 1) * streams {
++                            if workers.len() >= (files.len() - 1) * streams + 8 {
+                                 error = Some("package source channel capacity exceeded".into());
+                                 break;
+                             }
+@@ -1105,41 +1110,108 @@ fn serve_source(
+ ) -> Result<(), Failure> {
+     configure(&socket, IO_TIMEOUT)?;
+     let mut bytes = [0; 8];
+-    socket.read_exact(&mut bytes)?;
++    match socket.read_exact(&mut bytes) {
++        Ok(()) => {}
++        Err(e) => {
++            // A probe that closes early or sends garbage ends here; receivers never do.
++            eprintln!(
++                "serve-source: dropped peer={:?} on header read: {e}",
++                socket.peer_addr()
++            );
++            return Ok(());
++        }
++    }
+     let rank = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+     let stream = u32::from_le_bytes(bytes[4..].try_into().unwrap()) as usize;
+-    if rank == 0
+-        || rank >= files.len()
+-        || stream >= streams
+-        || !slots.lock().unwrap().insert((rank, stream))
+-    {
+-        return Err("invalid or duplicate package source channel".into());
++    eprintln!("serve-source: channel rank={rank} stream={stream} peer={:?}", socket.peer_addr());
++    if rank == 0 || rank >= files.len() || stream >= streams {
++        // A stray local connection (port scan, metrics scraper) is not a receiver: drop it.
++        eprintln!(
++            "serve-source: dropped non-channel peer={:?} (rank={rank} stream={stream})",
++            socket.peer_addr()
++        );
++        return Ok(());
++    }
++    if !slots.lock().unwrap().insert((rank, stream)) {
++        return Err("duplicate package source channel".into());
+     }
+     // Receivers hash and publish each file before reusing channels for the next request.
+     socket.set_read_timeout(Some(TIMEOUT))?;
+     loop {
+         // EOF between requests is normal: a receiver closes its channels before the final barrier.
+-        if socket.peek(&mut [0])? == 0 {
+-            return Ok(());
++        match socket.peek(&mut [0]) {
++            Ok(0) => return Ok(()),
++            Ok(_) => {}
++            Err(e) => {
++                eprintln!("serve-source: r{rank} peek failed: {e}");
++                return Err(e.into());
++            }
+         }
+-        let request: Request = read(&mut socket)?;
++        let request: Request = match read(&mut socket) {
++            Ok(request) => request,
++            Err(e) => {
++                eprintln!("serve-source: r{rank} request read failed: {e}");
++                return Err(e);
++            }
++        };
++        eprintln!(
++            "serve-source: r{rank} file={} name={} ranges={:?} bytes={}",
++            request.file,
++            specs[rank]
++                .get(request.file)
++                .map(|s| s.name.as_str())
++                .unwrap_or("<out-of-bounds>"),
++            request.ranges,
++            cache::range_bytes(&request.ranges)
++        );
+         let spec = specs[rank]
+             .get(request.file)
+             .ok_or("package file index is out of bounds")?;
+-        cache::validate_ranges(spec.size, &request.ranges)?;
++        if let Err(e) = cache::validate_ranges(spec.size, &request.ranges) {
++            eprintln!("serve-source: r{rank} validate_ranges failed (spec.size={}): {e}", spec.size);
++            return Err(e.into());
++        }
+         if request.ranges.iter().any(|&(offset, size)| {
+             !spec
+                 .ranges
+                 .iter()
+                 .any(|&(start, count)| offset >= start && offset + size <= start + count)
+         }) {
++            eprintln!(
++                "serve-source: r{rank} ranges outside plan: spec.ranges={:?} request={:?}",
++                spec.ranges, request.ranges
++            );
+             return Err("requested bytes are outside the rank's package ranges".into());
+         }
+-        socket.write_all(&cache::range_bytes(&request.ranges).to_le_bytes())?;
+-        io::copy(
+-            &mut cache::RangeReader::new(&files[rank][request.file], &request.ranges),
+-            &mut socket,
+-        )?;
++        if let Err(e) = socket.write_all(&cache::range_bytes(&request.ranges).to_le_bytes()) {
++            eprintln!("serve-source: r{rank} length write failed: {e}");
++            return Err(e.into());
++        }
++        let mut sent = 0u64;
++        let mut reader = cache::RangeReader::new(&files[rank][request.file], &request.ranges);
++        let mut buffer = [0u8; 1 << 20];
++        loop {
++            use std::io::Read as _;
++            match reader.read(&mut buffer) {
++                Ok(0) => break,
++                Ok(n) => {
++                    if let Err(e) = socket.write_all(&buffer[..n]) {
++                        eprintln!(
++                            "serve-source: r{rank} payload write failed after {sent} bytes: {e}"
++                        );
++                        return Err(e.into());
++                    }
++                    sent += n as u64;
++                }
++                Err(e) => {
++                    eprintln!(
++                        "serve-source: r{rank} file read failed after {sent} bytes: {e}"
++                    );
++                    return Err(e.into());
++                }
++            }
++        }
++        eprintln!("serve-source: r{rank} file={} sent={sent} done", request.file);
+     }
+ }
+ 
+diff --git a/flare/src/fabric_transport.rs b/flare/src/fabric_transport.rs
+index d328c584..4ffa194a 100644
+--- a/flare/src/fabric_transport.rs
++++ b/flare/src/fabric_transport.rs
+@@ -223,7 +223,11 @@ fn header(socket: &mut impl Read, config: &Config) -> Result<(usize, usize), Fai
+     let destination = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+     let stream = u32::from_le_bytes(bytes[4..].try_into().unwrap()) as usize;
+     if destination == 0 || destination >= config.world || stream >= config.streams {
+-        return Err("preparation channel is outside its rank and stream slots".into());
++        return Err(format!(
++            "preparation channel is outside its rank and stream slots (destination={destination} stream={stream} world={} streams={} bytes={:?})",
++            config.world, config.streams, bytes
++        )
++        .into());
+     }
+     Ok((destination, stream))
+ }
+@@ -237,7 +241,19 @@ fn relay(
+ ) -> Result<(), Failure> {
+     socket.set_nodelay(true)?;
+     socket.set_read_timeout(Some(Duration::from_secs(30)))?;
+-    let (destination, stream) = header(&mut socket, config)?;
++    let (destination, stream) = match header(&mut socket, config) {
++        Ok(slot) => slot,
++        Err(e) => {
++            // A stray local connection (port scan, metrics scrapers probing ephemeral
++            // ports) is not a fabric failure: drop it and keep serving the plan.
++            eprintln!(
++                "fabric relay dropped {:?} <- {:?}: {e}",
++                socket.local_addr(),
++                socket.peer_addr()
++            );
++            return Ok(());
++        }
++    };
+     let path = topology.path(0, destination)?;
+     let index = path
+         .iter()
+@@ -248,7 +264,14 @@ fn relay(
+         .ok_or("destination cannot relay its own transfer")?;
+     let (from, to) = topology.hop(downstream, config.rank, stream)?;
+     if socket.local_addr()? != SocketAddr::V4(to) || socket.peer_addr()?.ip() != from {
+-        return Err("preparation channel did not use its fabric endpoints".into());
++        // Same class as a malformed header: something that is not this fabric hop.
++        eprintln!(
++            "fabric relay dropped {:?} <- {:?}: expected {:?} <- {from}",
++            socket.local_addr(),
++            socket.peer_addr(),
++            to
++        );
++        return Ok(());
+     }
+     if !slots.lock().unwrap().insert((destination, stream)) {
+         return Err("duplicate preparation channel".into());
+@@ -269,7 +292,10 @@ fn local(
+     slots: &Mutex<HashSet<(usize, usize)>>,
+ ) -> Result<(), Failure> {
+     socket.set_read_timeout(Some(Duration::from_secs(30)))?;
+-    let (destination, stream) = header(&mut socket, config)?;
++    let (destination, stream) = match header(&mut socket, config) {
++        Ok(slot) => slot,
++        Err(e) => return Err(format!("local rank={} unix: {e}", config.rank).into()),
++    };
+     if destination != config.rank || !slots.lock().unwrap().insert((destination, stream)) {
+         return Err("invalid or duplicate local preparation channel".into());
+     }
+@@ -331,15 +357,24 @@ fn serve(
+     thread::scope(|scope| -> Result<(), Failure> {
+         let (sender, receiver) = mpsc::channel();
+         let mut workers = Vec::new();
++        let mut live = 0usize;
+         let mut error = None;
+         while !stopping.load(Ordering::Acquire) {
+-            if let Ok(Err(failure)) = receiver.try_recv() {
+-                error = Some(failure);
++            // Drain every finished worker first so a failure surfaces promptly.
++            while let Ok(result) = receiver.try_recv() {
++                live = live.saturating_sub(1);
++                if let Err(failure) = result {
++                    error = Some(failure);
++                }
++            }
++            if error.is_some() {
+                 break;
+             }
+-            // At most one local or relayed channel per destination and stream, plus one
+-            // pending handshake. Retained shutdown handles have the same finite bound.
+-            if workers.len() >= config.world * config.streams + 1 {
++            // Capacity is the number of ADMITTED (destination, stream) channels, never the
++            // count of spawned workers: stray local probes (port scans, metrics scrapers)
++            // fail the header or endpoint checks and never enter `slots`, so a probe burst
++            // must not trip this bound and tear down the whole relay.
++            if slots.lock().unwrap().len() >= config.world * config.streams {
+                 error = Some("preparation channel capacity exceeded".into());
+                 break;
+             }
+@@ -351,6 +386,7 @@ fn serve(
+                     }
+                     let (config, topology, held, slots, sender) =
+                         (&config, &topology, &held, &slots, sender.clone());
++                    live += 1;
+                     workers.push(scope.spawn(move || {
+                         let _ = sender.send(relay(socket, config, topology, held, slots));
+                     }));
+@@ -373,6 +409,7 @@ fn serve(
+                         }
+                         let (config, topology, held, slots, sender) =
+                             (&config, &topology, &held, &slots, sender.clone());
++                        live += 1;
+                         workers.push(scope.spawn(move || {
+                             let _ = sender.send(local(socket, config, topology, held, slots));
+                         }));
+diff --git a/ignition/preparation/checkpoint_fabric.py b/ignition/preparation/checkpoint_fabric.py
+index 536a7463..984a94f3 100644
+--- a/ignition/preparation/checkpoint_fabric.py
++++ b/ignition/preparation/checkpoint_fabric.py
+@@ -26,7 +26,7 @@ class FabricTransport:
+         self.rank, self.streams = rank, streams
+         self.temporary = tempfile.TemporaryDirectory(prefix="flare-fabric-")
+         self.path = str(Path(self.temporary.name) / "channels.sock")
+-        self.log = tempfile.TemporaryFile(mode="w+")
++        import sys as _sys; self.log = open("/tmp/fabric-helper-r%d.err" % rank, "w")
+         self.process = None
+         try:
+             self.process = subprocess.Popen([str(binary()), "checkpoint-transport", "--socket", self.path],
+diff --git a/ignition/preparation/checkpoint_source.py b/ignition/preparation/checkpoint_source.py
+index 5022bef5..b485e0f8 100644
+--- a/ignition/preparation/checkpoint_source.py
++++ b/ignition/preparation/checkpoint_source.py
+@@ -294,6 +294,9 @@ class SourceServer:
+                 else:
+                     raise ValueError(f"unknown checkpoint source operation {kind}")
+         except BaseException as error:
++            import traceback, sys
++            print("SOURCE-SERVER-DIED:", repr(error), file=sys.stderr, flush=True)
++            traceback.print_exc()
+             self.error = error
+             try:
+                 self.connection.shutdown(socket.SHUT_RDWR)
+-- 
+2.43.0
+

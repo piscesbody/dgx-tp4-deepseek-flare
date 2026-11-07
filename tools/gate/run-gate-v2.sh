@@ -37,9 +37,9 @@ EQGATE="$GATE_DIR/eqgate.py"
 GOLDEN="${GOLDEN_ARG:-$TP4F_GOLDEN_DIR/golden-crossboot.json}"
 RC_QE=0 RC_GSM=0 RC_REPEAT=0 RC_NEEDLE=0 RC_EQ=0 RC_ALIGN=0
 
-if pgrep -f "qeval_local\.py|gsm8k_dsv41\.py|needle_local\.py|needle_probe\.py" >/dev/null 2>&1; then
+if pgrep -f "qeval_runner\.py|gsm8k_runner\.py|needle_local\.py|needle_probe\.py|eqgate" >/dev/null 2>&1; then
   echo "REFUSED: 已有测量进程在跑，请先按 PID 停干净："
-  pgrep -af "qeval_local\.py|gsm8k_dsv41\.py|needle_local\.py|needle_probe\.py" || true
+  pgrep -af "qeval_runner\.py|gsm8k_runner\.py|needle_local\.py|needle_probe\.py|eqgate" || true
   exit 3
 fi
 

@@ -41,9 +41,10 @@ for k in $_required; do
 done
 
 # RFC 5737 文档地址检测（MGMT_IPS / MASTER_IP / RENDEZVOUS_ADDR）
-case " ${MGMT_IPS} ${MASTER_IP} ${RENDEZVOUS_ADDR:-} " in
-  *" 192.0.2."*|*" 198.51.100."*|*" 203.0.113."*) fail "管理/rendezvous 地址仍为 RFC5737 文档地址，请填本站实际地址";;
-esac
+if printf '%s
+' ${MGMT_IPS} ${MASTER_IP} ${RENDEZVOUS_ADDR:-} | grep -Eq '^(192\.0\.2|198\.51\.100|203\.0\.113)\.'; then
+  fail "管理/rendezvous 地址仍为 RFC5737 文档地址，请填本站实际地址"
+fi
 
 # ---- 规范化导出 ----
 export TP4F_NODES="$NODES"
