@@ -38,4 +38,7 @@ Thumbs.db
 # 设备拉取暂存（许可受限数据/大件/未脱敏原件——永不入库）
 _staging/
 
+# 站点真实标识黑名单（本机自检用）
+config/banned-strings.local.txt
+
 deploy/

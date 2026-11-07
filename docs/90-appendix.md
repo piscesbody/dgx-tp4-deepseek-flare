@@ -22,8 +22,8 @@
 
 **机制**：
 - `site/site.env`（gitignored）承载一切站点真值；入库文件只允许占位符与 RFC 5737 文档地址
-- `config/banned-strings.txt` 黑名单 + `tools/lib/selfcheck.sh` 硬门禁（提交前必跑）
-- 开源（push）前：selfcheck 终扫 + 人工复核本节 → 所有者批准
+- 双层黑名单：`config/banned-strings.txt`（入库：密钥/token 通用模式）+ `config/banned-strings.local.txt`（**gitignored**：站点真实标识），selfcheck 自动合并扫描——开源仓库不携带源集群命名，本机防线不减
+- 开源（push）前检查单：① selfcheck 终扫 ② **git 历史重写**（提交署名换中性身份；历史中间提交的源网段旧文字随重写清除）③ 人工复核本节 → 所有者批准
 
 **本仓改造时已做的脱敏**（相对源集群工单原件）：
 | 原形态 | 入库形态 |

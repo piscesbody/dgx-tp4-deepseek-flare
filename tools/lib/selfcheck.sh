@@ -33,25 +33,28 @@ while IFS= read -r f; do
 done < <(git ls-files '*.py')
 [[ $py_found -eq 1 ]] && ok "python 语法检查完成"
 
-# ---- 3. 黑名单扫描 ----
-BANNED="$ROOT/config/banned-strings.txt"
-if [[ -f "$BANNED" ]]; then
+# ---- 3. 黑名单扫描（banned-strings.txt + banned-strings.local.txt 合并）----
+for BANNED in "$ROOT/config/banned-strings.txt" "$ROOT/config/banned-strings.local.txt"; do
+  [[ -f "$BANNED" ]] || continue
   while IFS= read -r pat; do
     pat="${pat%%#*}"; pat="${pat//[$' \t\r']/}"
     [[ -z "$pat" ]] && continue
+    # 通配模式（含 * 或 [ ）转 grep -E；普通串字面匹配
+    if [[ "$pat" == *"*"* || "$pat" == *"["* ]]; then
+      SCAN=(-IlE "$pat")
+    else
+      SCAN=(-IlF "$pat")
+    fi
     while IFS= read -r hit; do
       [[ -z "$hit" ]] && continue
-      # 黑名单自身/示例模板的说明性引用不算命中
       case "$hit" in
-        config/banned-strings.txt) continue;;
+        config/banned-strings*) continue;;
       esac
       red "脱敏黑名单命中：'$pat' @ $hit"
-    done < <(git ls-files -z | xargs -0 -r grep -IlF "$pat" -- 2>/dev/null || true)
+    done < <(git ls-files -z | xargs -0 -r grep "${SCAN[@]}" -- 2>/dev/null || true)
   done < "$BANNED"
-  ok "黑名单扫描完成（config/banned-strings.txt）"
-else
-  red "缺少 config/banned-strings.txt"
-fi
+done
+ok "黑名单扫描完成（banned-strings + local 合并）"
 
 # ---- 4. CRLF 检查（入库 .sh/.py）----
 while IFS= read -r f; do
