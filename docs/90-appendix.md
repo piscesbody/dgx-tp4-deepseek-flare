@@ -10,7 +10,7 @@
 | qeval 75 题库 | MIT（knapcio, 2026） | vendored 于 tools/gate/qeval_tasks.py，带许可头 | ✅ LICENSE 亲读 |
 | golden/canary/eqgate 题集 | 本站自建 | evals/ | ✅ |
 | 官方基线三件套 | 本站实测产物 | tools/gate/baseline/（对官方 API 的测量结果，非官方内容再分发） | ✅ |
-| GSM8K | 微软研究许可（再分发受限） | **不入库**；网盘分发 + 使用方自守许可 | ✅ 决策记录在案 |
+| GSM8K | 微软研究许可（再分发受限） | **不入库不分发**；`evals/gsm8k_from_hf.py` 一键自转 | ✅ 决策记录在案 |
 | host64 / export-econ 补丁 | 随上游 Apache-2.0 | patches/ | ✅ |
 | DeepSeek-V4.1-Flash-1017 权重 | 归属 DeepSeek（你方自行获取并守约） | 不入库不分发 | ✅ |
 | flashinfer（fork pin 03de0b66） | Apache 系（随上游） | git pin 引用，不 vendored | ⚠️ 用时再核 |
@@ -41,10 +41,10 @@
 | 项 | 用途 | 状态 |
 |---|---|---|
 | uv.lock（aarch64） | env/ 锁定复现 | ✅ 2026-11-07 node1 生成入库（sha256 c5371ab1…） |
-| wheelhouse + SHA256 清单 | 无外网集群 | ✅ 已生成（60MB/12 包，离线导入验证过）；tar 待上传网盘 |
+| wheelhouse + SHA256 清单 | 无外网集群 | ✅ 生成命令与验证记录固化于 env/WHEELHOUSE.md（自助生成，无分发需求——全套仅 ~60MB） |
 | sd_bench_v019.py | perf 矩阵 DE/PR 口径依赖 | ✅ 已入 tools/perf/（TP4F_SD_BENCH 指向它即可） |
 | v2 eqgate 黄金集 | eqgate v2 判定基准 | ✅ 已入 evals/golden/（20/20，capture N=3） |
-| GSM8K 数据 | 质量门 | ✅ 已拉回 _staging（本地暂存待网盘）；sha256 3730d312… |
+| GSM8K 数据 | 质量门 | ✅ 自转器 evals/gsm8k_from_hf.py 落地（许可所限不分发；生成记录 sha256 3730d312… 供对账） |
 | boot 原件审计 | boot 模板 | ✅ 2026-11-07 审计：无明文凭据，仅 3 处站点值；模板已落地 tools/boot/boot-cluster.sh.template |
 | 现役量具 SHA 对账 | 消除 drift | ✅ 13 件对账：9 逐字节一致 + 4 已登记改造差异（本地即 canonical）；台账见 evidence/device-window-20261107.json |
 | publisher 公钥链（自建信任） | 包签名验证 | ⏳ 待后续窗口（低优先：复刻集群重导出后自建链） |

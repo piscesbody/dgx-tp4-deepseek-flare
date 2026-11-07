@@ -95,14 +95,14 @@ GSM8K 数据路径在 site/site.env。结果 ALIGNED 才算完成。
 ```bash
 cp site/site.env.example site/site.env   # 填你的节点/地址/路径（占位符未替换工具会拒跑）
 bash -c 'source tools/lib/site.sh && echo OK'
-cd env && bash bootstrap.sh              # 或 bootstrap-offline.sh <wheelhouse>（网盘）
+cd env && bash bootstrap.sh              # 无外网：先按 env/WHEELHOUSE.md 自助生成 wheelhouse 再 bootstrap-offline.sh
 ```
 
 ## 仓库含什么 / 不含什么
 
 **含**：验收量具全套（含官方 API 冻结基线副本）、导出/构建/启动/观测脚本（站点参数化）、上游补丁（host64/站点CX7/export-econ）、题集与黄金集、十章中文手册、版本收据链。
 
-**不含**：模型权重（你方自备）、489GB 导出包（按 [docs/40](docs/40-build-export.md) 自行重导出）、GSM8K 数据（微软许可，网盘/自转，见 [evals/PROVENANCE.md](evals/PROVENANCE.md)）、uv.lock（待设备窗口生成，见 [docs/90 §C1](docs/90-appendix.md)）。
+**不含**：模型权重（你方自备）、489GB 导出包（按 [docs/40](docs/40-build-export.md) 自行重导出）、GSM8K 数据（微软许可，用 [evals/gsm8k_from_hf.py](evals/gsm8k_from_hf.py) 一条命令自转）。
 
 ## 许可与边界
 

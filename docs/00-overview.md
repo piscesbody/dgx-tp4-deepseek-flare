@@ -65,7 +65,7 @@ evals/     题集与黄金集（golden 300 / canary 50 / eqgate 18 + 官方基�
 patches/   上游补丁（host64 / 站点CX7 / export-econ×4）
 releases/  版本收据（不可变）+ CURRENT.json 指针
 docs/      本手册（本页 + 10..90）
-env/       uv 环境（pyproject/uv.lock/bootstrap + 网盘 wheelhouse 说明）
+env/       uv 环境（pyproject/uv.lock/bootstrap + 离线 wheelhouse 自助生成）
 ```
 
 ## 中英词汇表

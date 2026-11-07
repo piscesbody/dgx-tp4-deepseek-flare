@@ -238,7 +238,7 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
 
 - **症状**：`uv pip install --offline torch` 报 `not found in the cache`。
 - **根因**：uv 缓存里只有**解包归档**，没有 wheel 索引——`--offline` 需要的是索引化 wheel，不是归档。
-- **处置**：有外网节点直接联网装（torch + nvidia 全家约 5 GB）；无外网走网盘 wheelhouse（[`env/WHEELHOUSE.md`](../env/WHEELHOUSE.md) + `env/bootstrap-offline.sh`，逐件 SHA256 校验）。注意 git 依赖（flashinfer fork pin）**无法进 wheelhouse**，需单独以 `git+https://…@<pin>` + SHA256 记录分发。
+- **处置**：有外网节点直接联网装（torch + nvidia 全家约 5 GB）；无外网按 [`env/WHEELHOUSE.md`](../env/WHEELHOUSE.md) 自助生成 wheelhouse（+ `env/bootstrap-offline.sh`，逐件 SHA256 校验）。注意 git 依赖（flashinfer fork pin）**无法进 wheelhouse**，需单独以 `git+https://…@<pin>` + SHA256 记录分发。
 - 来源：源工单 EXPORT-ENV-RECIPE §1。
 
 ### 70.6.3 heliopause 扩展从哪来

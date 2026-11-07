@@ -12,10 +12,9 @@
 
 ## GSM8K 数据获取（不随仓库分发）
 
-GSM8K test 集为微软许可数据集（再分发受限）。获取路径二选一：
+GSM8K test 集为微软许可数据集（再分发受限，故不随仓库分发）。获取方式：
 
-1. **网盘**（推荐）：本站提供的 `gsm8k_test.jsonl`（已转换为 gsm8k_runner.py 消费格式，8-shot 无需另配）——使用方自守微软许可条款
-2. **自行转换**：从官方 `openai/gsm8k` 下载 test split，按 `tools/gate/gsm8k_runner.py` 头注释的字段格式转换为 jsonl，填入 `site/site.env` 的 `GSM8K_DATA`
+- **自转（唯一路径）**：`python3 evals/gsm8k_from_hf.py --out <路径>/gsm8k_test.jsonl`——从官方 `openai/gsm8k` 拉取并转成 gsm8k_runner.py 消费格式；无外网时按脚本 `--from-local` 参数用手动下载的 test.jsonl。使用方自守微软许可条款。
 
 ## eqgate v2 黄金集
 

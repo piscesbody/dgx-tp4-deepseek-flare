@@ -1,14 +1,8 @@
-# WHEELHOUSE.md — 离线 wheelhouse 分发说明
+# WHEELHOUSE.md — 离线 wheelhouse 说明
 
-## 形态（网盘侧）
-
-```
-<网盘>/dgx-tp4-wheelhouse/
-├── replica-kit-wheelhouse-20261107.tar.gz   # 含 wheelhouse/（已安装形态）+ SHA256SUMS.manifest
-│                                            # tar sha256: ce60d5c8ea1f35219f71ba0478a5fa3c4895063d241082d5c43f669e23685477
-└── gsm8k_test.jsonl                          # sha256: 3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14
-                                             # （微软许可数据集：使用方自守条款，不入 git 仓库）
-```
+> **网盘分发已取消（2026-11-07）**：全套量具依赖仅 ~60MB，无大件分发需求。
+> 在线集群直接 `uv sync --locked`（零下载负担）；无外网集群按下述命令自助生成 wheelhouse
+> 并沿内部渠道传入（逐件 SHA256 校验）。
 
 ## 生成记录（2026-11-07，源集群 node1，uv 0.13.4 aarch64）
 
@@ -28,8 +22,10 @@ tar czf replica-kit-wheelhouse-20261107.tar.gz wheelhouse/ SHA256SUMS.manifest
 ## 使用（复刻集群，无外网）
 
 ```sh
-# 1. 网盘拷入 tar，沿 QSFP 分发到四机（逐件 sha256sum -c 校验）
-tar xzf replica-kit-wheelhouse-20261107.tar.gz
+# 1. 生成侧（任一有外网的 aarch64 Linux 机器）跑上面「生成记录」的命令得 wheelhouse/ + manifest
+# 2. tar czf wheelhouse.tar.gz wheelhouse/ SHA256SUMS.manifest → 沿内部渠道传入集群四机
+# 3. 接收侧解包并逐件校验
+tar xzf wheelhouse.tar.gz
 (cd wheelhouse && sha256sum -c ../SHA256SUMS.manifest --quiet)
 
 # 2. 两种接入方式任选：
@@ -41,5 +37,5 @@ bash env/bootstrap-offline.sh "$PWD/wheelhouse"
 ## 边界
 
 - wheelhouse 只含量具轻依赖（requests/numpy/jsonschema 链）；导出重栈（torch 2.14.1+cu130、flashinfer git pin `03de0b66`）**不在其中**——导出环境按 [docs/40](../docs/40-build-export.md) §venv 在节点重建（git 依赖无法进 wheelhouse）。
-- 依赖升级须：node1 重跑 `uv lock` → 入库 → 重生成 wheelhouse + 清单 → 重传网盘。
+- 依赖升级须：node1 重跑 `uv lock` → 入库 → 重生成 wheelhouse + 清单 → 重新传入集群。
 - uv 自身的离线安装：wheelhouse 未含 uv 二进制；无外网节点需随盘带 uv（aarch64 静态二进制，~40MB）或用系统 pip 链。本仓 bootstrap-offline.sh 会提示。
