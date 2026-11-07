@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dgx-tp4 质量门/性能门阈值（v1 首版 rc，取数 2026-11-06/07 冻结基座）",
+  "quality_gates": {
+    "qeval": {
+      "total": 75,
+      "min_agree_rate": 0.933,
+      "max_abs_delta_vs_official": 2,
+      "reference": "官方云 API 实测基线 71/75（ops/changes/20261030-official-api）"
+    },
+    "golden_v11": {
+      "total": 300,
+      "full_gate_min": 290,
+      "screen_min": 290,
+      "canary_min": 48,
+      "canary_total": 50,
+      "reference_value": "294/300（短验，2026-11-06 基座）"
+    },
+    "eqgate_v1": {
+      "probes": 18,
+      "gate": "18/18 逐字（json_sq10 围栏偏差已登记为例外）",
+      "note": "逐字门跨靴不可复现是已知物理事实，判定优先走 v2"
+    },
+    "eqgate_v2": {
+      "capture_required": "20/20 语义稳定（N≥3 靴）",
+      "verify_required": "连续 3 靴 × 3 次全过（9/9）",
+      "status": "已由用户 2026-11-06 接受为晋升判据（P1-v2 判定）"
+    },
+    "needle_600k": {
+      "gate": "双方 PASS 且 prompt_tokens 严格相等",
+      "expected_prompt_tokens": 394714,
+      "note": "prompt_tokens 即 tokenizer 一致性指纹"
+    },
+    "gsm8k": {
+      "method": "配对 McNemar 精确检验（500 题已知功效不足，结论只作参考）",
+      "official_baseline": {"marker": 0.962, "content": 0.944}
+    },
+    "p1_v2": {
+      "gate": "gate 全子门 rc=0 + eqgate v2 PASS ⇒ P1-v2 PASS",
+      "status": "PASS（p1full-20261106T2145 + eqgate v2 capture 20/20 + verify 9/9）"
+    }
+  },
+  "perf_gates": {
+    "prefill_tok_s": {"8k": 4679.4, "32k": 4666.7, "64k": 4629.7, "128k": 4394.3},
+    "decode_c1_tok_s": {"code": 127.89, "prose": 76.99},
+    "decode_c2_c4": {"prose": [109.02, 158.26], "code": [164.48, 229.80]},
+    "c1_geo": 86.5,
+    "pr64k_rule": "首请求 cached_tokens==0（容忍 1=BOS）+ counter_usage_delta_tokens==0；冷样本 ≥3 次取中位",
+    "bench_protocol": {
+      "runs_per_cell": "≥3 次取中位，记录极差",
+      "pairing": "同时段配对（热漂移 ±5% 靴间、单格 ±9%），跨窗不判",
+      "timing": "readline 逐行计时（iter_lines 512B 会延迟首帧）",
+      "exclusive_window": "量具独占窗：停 autoheal、停 soak-logger、唯一租约"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# banned-strings.txt — 脱敏黑名单（selfcheck 硬门禁；每行一条，# 开头为注释）
+# 命中任意一条即禁止提交/推送。发现新敏感形态时先补本清单。
+
+# 真实用户家目录与账户名
+/home/<redacted>
+<redacted-user>
+
+# 真实管理网段与主机名（源集群）
+<redacted-subnet>
+<node1>
+<node2>
+<node3>
+<node4>
+
+# 源集群内部 orbit 集群名
+ORBIT_CLUSTER="<redacted>"
+--cluster <redacted>
+
+# 凭据文件路径形态（占位说明允许，出现真实路径值即命中）
+flare-fidelity/official.env
+orbit/controller.key
+
+# 网盘令牌/救援件形态
+<redacted-token>
+<redacted-rescue>
+<redacted-license>
