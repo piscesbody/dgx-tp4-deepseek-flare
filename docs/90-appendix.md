@@ -29,7 +29,7 @@
 | 原形态 | 入库形态 |
 |---|---|
 | /home/<user>/dgx-replica/maintenance/… 绝对路径 | $TP4F_NODE_WORKROOT 布局 + 仓库相对路径 |
-| 管理网真实网段、真实主机名 | RFC5737 地址 + node1..4 |
+| 管理网真实网段、spark-* 真实主机名 | RFC5737 地址 + node1..4 |
 | orbit 集群名硬编码 | site.env ORBIT_CLUSTER |
 | boot/量具脚本内嵌凭据行 | 变量化（boot 以 template 形态提供） |
 | B12X_ROCE_GID_INDEX=3 硬编码 | site.env ROCE_GID_INDEX |
