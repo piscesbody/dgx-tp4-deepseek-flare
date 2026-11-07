@@ -17,6 +17,22 @@ FI="$TP4F_NODE_WORKROOT/flashinfer-tip"          # flashinfer git pin 检出
 export PYTHONPATH="$R/dist:$FI:$V/lib/python3.12/site-packages"
 export PATH="$R/transport-bin:$R/dist:$PATH"
 export B12X_ROCE_GID_INDEX="$TP4F_ROCE_GID_INDEX"
+
+# ---- 前置断言（历史坑→护栏；任一失败拒绝导出）----
+# A1 内存门：UMA 下 OOM=整机断电级（docs/70 §70.5.3）
+AVAIL_KIB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+[[ "$AVAIL_KIB" -ge $((30*1024*1024)) ]] || { echo "EXPORT-REFUSED: MemAvailable $((AVAIL_KIB/1024/1024))GiB < 30GiB（先停旧组/查占用）" >&2; exit 2; }
+# A2 磁盘门：发布段峰值 ~750G + 起服 ingest 476G（源集群实录）
+AVAIL_G=$(df --output=avail -BG "$TP4F_NODE_WORKROOT" | tail -1 | tr -dc '0-9')
+[[ "$AVAIL_G" -ge 750 ]] || { echo "EXPORT-REFUSED: NODE_WORKROOT 可用 ${AVAIL_G}G < 750G（发布段峰值；清理指引 docs/40 §40.3.4）" >&2; exit 2; }
+# A3 僵尸 rank 占卡：任一 GPU 已用 >10MiB 即拒（须先整组停净）
+GPU_USED=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | sort -rn | head -1)
+[[ "${GPU_USED:-0}" -le 10 ]] || { echo "EXPORT-REFUSED: GPU 已用 ${GPU_USED}MiB（疑似僵尸 rank/残留进程；按 docs/70 §70.1.3 整组停净后重试）" >&2; exit 2; }
+# A4 服务不在线：health 200 说明现役组在跑，导出必须先停服（同内存账理由）
+if curl -s -o /dev/null -m 3 "$TP4F_API_URL/health"; then
+  echo "EXPORT-REFUSED: $TP4F_API_URL health 有响应——服务在线时禁止导出（内存账+量具独占纪律）" >&2; exit 2
+fi
+
 cd "$R/source"
 exec "$V/bin/python" -m ignition export \
   "$TP4F_CHECKPOINT_DIR" \
