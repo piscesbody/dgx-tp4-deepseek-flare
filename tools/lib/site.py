@@ -67,6 +67,7 @@ def load_site(site_env: str | None = None) -> dict:
         "master_ip": raw["MASTER_IP"],
         "api_port": int(raw.get("API_PORT", "8100")),
         "api_url": raw.get("API_URL") or f"http://{raw['MASTER_IP']}:{raw.get('API_PORT', '8100')}",
+        "node1_hostname": raw.get("NODE1_HOSTNAME", ""),
         "fabric_net_base": raw.get("FABRIC_NET_BASE", "10.100"),
         "fabric_mtu": int(raw.get("FABRIC_MTU", "9000")),
         "roce_gid_index": int(raw.get("ROCE_GID_INDEX", "3")),

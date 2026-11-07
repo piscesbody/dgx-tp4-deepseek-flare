@@ -40,14 +40,14 @@
 
 | 项 | 用途 | 状态 |
 |---|---|---|
-| uv.lock（aarch64） | env/ 锁定复现 | ⏳ node1 生成后入库 |
-| wheelhouse + SHA256 清单 | 无外网集群 | ⏳ 同上，上网盘 |
-| sd_bench_v019.py | perf 矩阵 DE/PR 口径依赖（TP4F_SD_BENCH） | ⏳ 设备 20261030-lux-parity 目录 |
-| v2 eqgate 黄金集（设备端 reports/eqgate-v2/） | eqgate v2 判定基准 | ⏳ 拉取或按 60 章 capture 流程自建 |
-| GSM8K 数据 | 质量门 | ⏳ 网盘 |
-| boot-rebase-972e28e4.sh 原件审计 | 完善 boot-cluster.sh.template 凭据变量化 | ⏳ 只读审计 |
-| 现役量具与本地副本 SHA 对账 | 消除版本 drift | ⏳ |
-| publisher 公钥链（自建信任） | 包签名验证 | ⏳ 以指纹+获取步骤记录 |
+| uv.lock（aarch64） | env/ 锁定复现 | ✅ 2026-11-07 node1 生成入库（sha256 c5371ab1…） |
+| wheelhouse + SHA256 清单 | 无外网集群 | ✅ 已生成（60MB/12 包，离线导入验证过）；tar 待上传网盘 |
+| sd_bench_v019.py | perf 矩阵 DE/PR 口径依赖 | ✅ 已入 tools/perf/（TP4F_SD_BENCH 指向它即可） |
+| v2 eqgate 黄金集 | eqgate v2 判定基准 | ✅ 已入 evals/golden/（20/20，capture N=3） |
+| GSM8K 数据 | 质量门 | ✅ 已拉回 _staging（本地暂存待网盘）；sha256 3730d312… |
+| boot 原件审计 | boot 模板 | ✅ 2026-11-07 审计：无明文凭据，仅 3 处站点值；模板已落地 tools/boot/boot-cluster.sh.template |
+| 现役量具 SHA 对账 | 消除 drift | ✅ 13 件对账：9 逐字节一致 + 4 已登记改造差异（本地即 canonical）；台账见 evidence/device-window-20261107.json |
+| publisher 公钥链（自建信任） | 包签名验证 | ⏳ 待后续窗口（低优先：复刻集群重导出后自建链） |
 
 ### C2. 未复验项（docs 可信级别来源）
 

@@ -1,0 +1,24 @@
+{
+  "schema": "dgx-tp4-evidence-v1",
+  "gate": "device-window-closeout",
+  "runId": "20261107-replica-kit-device-window",
+  "executedAt": "2026-11-07T14:15–14:30+08:00",
+  "scope": "只读拉取 + node1 暂存目录轻量创建（uv lock/wheelhouse）；未触碰现役服务、未启停、未改配置",
+  "baseline": {
+    "health": 200,
+    "soak": "soak-20261107T0817 running（tick 正常、KV 21,277,312 稳定、探针 OK、exited=0）",
+    "leases": "四锁同属 20261106-upstream-rebase/rebase-87cc8c1e（现役线）"
+  },
+  "actions": [
+    { "item": "量具 SHA 对账", "result": "13 件：9 件逐字节一致（align/needle_local/gsm8k_runner/基线三件套/golden-v1.1/eqgate18/官方summary）；4 件为已登记脱敏改造差异（run-gate-v2/eqgate/eqgate_v2/qeval_runner/qeval_tasks）——本地副本即 canonical，无未知漂移" },
+    { "item": "eqgate v2 黄金集拉取", "result": "evals/golden/golden-eqgate-v2-p1v2-20261106T2317.json（20/20 题，capture N=3，MAXT 96；sha256 前16=1a1b120d649a5e91）" },
+    { "item": "sd_bench_v019.py 拉取", "result": "tools/perf/（sha256 前16=54d8e0a429e13f6c，与设备 20261030-lux-parity 一致；py_compile 通过）" },
+    { "item": "GSM8K 拉取暂存", "result": "_staging/gsm8k_test.jsonl（1319 行；sha256=3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14；供网盘上传，不进 git）" },
+    { "item": "uv.lock 生成", "result": "node1（aarch64/linux）uv 0.13.4 生成，13 包 103KB；sha256=c5371ab182e41bec33a3b9b25a49d3e8314cd801295a6f79ac123b85d9296d05；已入 env/uv.lock" },
+    { "item": "wheelhouse 生成", "result": "uv export + uv pip --target；12 dist-info 60MB；离线导入验证通过（numpy 2.5.4/requests 2.34.2/jsonschema 4.26.0）；tar 18MB sha256=ce60d5c8ea1f35219f71ba0478a5fa3c4895063d241082d5c43f669e23685477；暂存 _staging/ 供网盘" },
+    { "item": "boot 原件审计", "result": "boot-rebase-972e28e4.sh 实为 5 行 exec 包装，无明文凭据；站点值仅主机名/路径/集群名三处 → 已变量化为 tools/boot/boot-cluster.sh.template；site.env 增 NODE1_HOSTNAME 键" },
+    { "item": "官方基线补件", "result": "gsm8k-official.summary.json 拉入 tools/gate/baseline/" }
+  ],
+  "node1Staging": "~/dgx-replica/maintenance/20261107-replica-kit-staging/（保留：uv.lock/req.txt/wheelhouse//SHA256SUMS.manifest/tar；用途=网盘上传源；retireWhen=网盘上传核验后）",
+  "noSecrets": "本收据不含任何密钥/内网地址值"
+}

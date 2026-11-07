@@ -3,10 +3,9 @@
 | 文件 | 职责 |
 |---|---|
 | `pyproject.toml` | 量具轻依赖（requests/numpy/jsonschema）；导出重栈为独立组说明 |
-| `uv.lock` | **待源集群 node1 生成后入库**（Windows 生成的 aarch64 目标 lock 无效；生成命令见 WHEELHOUSE.md） |
+| `uv.lock` | ✅ 2026-11-07 已由源集群 node1（aarch64）生成入库（sha256 c5371ab1…d9296d05） |
 | `bootstrap.sh` | 有外网节点：装 uv → `uv sync --locked` |
 | `bootstrap-offline.sh` | 无外网节点：校验 wheelhouse 清单 → `uv pip install --offline --find-links` |
-| `WHEELHOUSE.md` | 网盘 wheelhouse 形态、生成规范（占位，设备窗口补真实命令） |
+| `WHEELHOUSE.md` | 网盘 wheelhouse 形态、生成记录与使用法（2026-11-07 实生成命令） |
 
-**注意**：uv.lock 当前不存在是**预期状态**（首版 rc 已知项，登记于 docs/90 待获取清单）。
-在 node1 完成生成并入库后，selfcheck 与 README 将不再提示此项。
+**历史**：uv.lock 于 2026-11-07 设备窗口生成入库；wheelhouse 同批生成（见 WHEELHOUSE.md），tar 待上传网盘。

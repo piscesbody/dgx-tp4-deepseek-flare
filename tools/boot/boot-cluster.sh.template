@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# boot-cluster.sh.template — 现役 boot 命令模板（脱敏变量化）。
+# 源：20261106-upstream-rebase-2/boot-rebase-972e28e4.sh（2026-11-07 审计：原件无明文凭据，
+# 仅主机名/路径/集群名三处站点值；已审计 SHA 见 releases 收据 BOOT_SHA256 前缀 5b2b577e）。
+# 用法：cp 为 bin/boot-cluster.sh 并填 <...> 占位（或 source site.env 后使用 $TP4F_* 自动代入），
+#       在 node1 执行。前置：preseed-cache 已跑（docs/50 §boot 流程）。
+set -euo pipefail
+LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../tools/lib" && pwd)"
+source "$LIB/site.sh"
+
+BIN="$TP4F_NODE_WORKROOT/dist-current/flare"                       # runtime 二进制
+PKG_PRIMARY="$TP4F_NODE_WORKROOT/package-current/model.safetensors" # 导出包主件（preseed 后位置）
+
+# orbit run 会以 <node1-host>:<pkg路径> 形式引用 rank0 上的包主件——用 node1 主机名占位
+NODE1_HOST="${TP4F_NODE1_HOSTNAME:?site.env 需补 NODE1_HOSTNAME（node1 的 SSH 主机名）}"
+
+exec "$BIN" orbit run "$NODE1_HOST:$PKG_PRIMARY" \
+  --cluster "$TP4F_ORBIT_CLUSTER" \
+  --name flare-tp4 \
+  --persistent --detach --gpus 0 \
+  --tensor-parallel 4 --roce-ring \
+  --max-concurrency 32 \
+  --mtp-draft-tokens 5 --mtp-adaptive-verification --mtp-adaptive-verification-alpha 0.75 \
+  --embedding-table-storage disk --embedding-table-resident-scales --embedding-table-cache-size 1GiB \
+  --host 0.0.0.0 --port "$TP4F_API_PORT" \
+  --served-model-name deepseek-v4.1-flash \
+  --executable "$BIN"

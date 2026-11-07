@@ -8,11 +8,26 @@
   "lineage": {
     "upstreamMain": "972e28e44781d8d0c84d70ae434db92c36076a43",
     "patches": [
-      { "file": "patches/host64-only.patch", "role": "64KiB 宿主页归属修复（runtime_package/host.rs）" },
-      { "file": "patches/export-econ/124.patch", "role": "导出提速（站点例外，上游未合并）" },
-      { "file": "patches/export-econ/125.patch", "role": "同上" },
-      { "file": "patches/export-econ/157.patch", "role": "同上" },
-      { "file": "patches/export-econ/209.patch", "role": "NVIDIA open PR" }
+      {
+        "file": "patches/host64-only.patch",
+        "role": "64KiB 宿主页归属修复（runtime_package/host.rs）"
+      },
+      {
+        "file": "patches/export-econ/124.patch",
+        "role": "导出提速（站点例外，上游未合并）"
+      },
+      {
+        "file": "patches/export-econ/125.patch",
+        "role": "同上"
+      },
+      {
+        "file": "patches/export-econ/157.patch",
+        "role": "同上"
+      },
+      {
+        "file": "patches/export-econ/209.patch",
+        "role": "NVIDIA open PR"
+      }
     ],
     "effectiveSourceCommit": "b422c57f38d1f38ee6e14a4de1530bdb41caed9a",
     "exportSourceCommit": "e96d9233",
@@ -42,9 +57,26 @@
   },
   "perf": {
     "source": "ops/STATE.json performanceStatus（asOf 2026-11-07T01:05+08:00）；W11-PERF-RECEIPT S0 终值",
-    "prefill_tok_s": { "8k": 4679.4, "32k": 4666.7, "64k": 4629.7, "128k": 4394.3 },
-    "decode_c1_tok_s": { "code": 127.89, "prose": 76.99 },
-    "decode_c2_c4": { "prose": [109.02, 158.26], "code": [164.48, 229.80] },
+    "prefill_tok_s": {
+      "8k": 4679.4,
+      "32k": 4666.7,
+      "64k": 4629.7,
+      "128k": 4394.3
+    },
+    "decode_c1_tok_s": {
+      "code": 127.89,
+      "prose": 76.99
+    },
+    "decode_c2_c4": {
+      "prose": [
+        109.02,
+        158.26
+      ],
+      "code": [
+        164.48,
+        229.8
+      ]
+    },
     "c1Geo": 86.5,
     "note": "复刻集群以自身首测建基线；本表为源集群参考值"
   },
@@ -54,15 +86,17 @@
     "cx7Firmware": "28.50.1002",
     "bios": "0ACUM028",
     "gpuClock": "-lgc 300,2500",
-    "uvLock": "PENDING — 待源集群 node1 生成后入库（docs/90 §C1）",
+    "uvLock": "c5371ab182e41bec33a3b9b25a49d3e8314cd801295a6f79ac123b85d9296d05 (2026-11-07 node1 生成)",
     "flashinferPin": "03de0b66",
-    "torch": "2.14.1+cu130"
+    "torch": "2.14.1+cu130",
+    "wheelhouseManifest": "ce60d5c8ea1f35219f71ba0478a5fa3c4895063d241082d5c43f669e23685477 (tar, 网盘侧)"
   },
   "promotion": {
     "authorizedBy": "owner (rc 定版授权 2026-11-07)",
     "evidence": [
       "releases/2026-11-06-base-e2ee0ea4/evidence/quality-short-validation.json",
-      "releases/2026-11-06-base-e2ee0ea4/evidence/perf-baseline.json"
+      "releases/2026-11-06-base-e2ee0ea4/evidence/perf-baseline.json",
+      "releases/2026-11-06-base-e2ee0ea4/evidence/device-window-20261107.json"
     ],
     "upstreamEvidence": [
       "ops/changes/20261106-freeze-base/BASE-FREEZE-e2ee0ea4.json（源集群，非本仓）",
