@@ -61,7 +61,7 @@ grub-reboot <4KiB menuID> && reboot
 
 ## 20.2 固件基线
 
-### 20.2.1 版本表（锚值 = config/recipe.env）
+### 20.2.1 版本表（CX7/BIOS 为 recipe.env 锚；SoC/EC/PD 为源集群十月更新实测值）
 
 | 项 | 锚值 | 说明 |
 |---|---|---|

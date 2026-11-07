@@ -18,8 +18,17 @@ fail() { echo "[site.sh] 错误：$*" >&2; exit 2; }
 
 [[ -f "$TP4F_SITE" ]] || fail "未找到站点配置 $TP4F_SITE（先 cp site/site.env.example site/site.env 并填写）"
 
-# shellcheck source=/dev/null
-source "$TP4F_SITE"
+# Windows 编辑器常见坑：CRLF 行尾会让 source 报 $'\r': command not found——先剥离再 source
+if grep -q $'\r' "$TP4F_SITE" 2>/dev/null; then
+  TP4F_SITE_CLEAN="$(mktemp)"
+  tr -d '\r' < "$TP4F_SITE" > "$TP4F_SITE_CLEAN"
+  # shellcheck source=/dev/null
+  source "$TP4F_SITE_CLEAN"
+  rm -f "$TP4F_SITE_CLEAN"
+else
+  # shellcheck source=/dev/null
+  source "$TP4F_SITE"
+fi
 
 # ---- 必填键与占位符检测 ----
 _required="NODES SSH_USER MGMT_IPS MASTER_IP CHECKPOINT_DIR NODE_WORKROOT GSM8K_DATA"
