@@ -2,7 +2,7 @@
 # stage 3：内核 64k（必选）。高危：逐机 reboot 需 CONFIRM_HUMAN=<nodeN>。
 # 动作：check → 每机 install → reboot（确认门）→ verify → 全过后设 GRUB 默认。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 K="$TP4F_REPO_ROOT/tools/system/install-kernel64k.sh"
 for N in node4 node3 node2 node1; do   # 串行，node1 最后
   bash "$K" --check | tee -a "$PILOT_LOG"

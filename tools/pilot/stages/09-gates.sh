@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # stage 9：质量门。链：eqgate v1 capture（自建黄金集）→ run-gate-v2 五步 → eqgate v2。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 G="$TP4F_REPO_ROOT/tools/gate"
 # 1) eqgate v1 黄金集自建（跨靴逐字稳定者入集；≥15 例才有效——脚本 docstring 判据）
 ssh node1 "cd $TP4F_NODE_WORKROOT/replica-kit && python3 tools/gate/eqgate.py capture boot0 --out-dir '$TP4F_GOLDEN_DIR'" \

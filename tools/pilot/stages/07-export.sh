@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # stage 7：模型全量导出（peer join 先起、setsid 防 SIGHUP）。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 R=1
 for RANK in 1 2 3; do
   remote_bg "node$((RANK+1))" "/tmp/join-$RANK.log" "$TP4F_NODE_WORKROOT/upstream-baseline/source/tools/deploy/export-join.sh $RANK" \

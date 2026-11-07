@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # stage 8：起服。判据：health 200（SETTLE 后）+ 四秩 + KV 量级 + smoke。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 BIN="$TP4F_NODE_WORKROOT/dist-current/flare"
 [[ -x "$BIN" ]] || { echo "FAIL: $BIN 不存在（stage 6 产物 promote：cp -a build-runtime/dist → dist-current）" >&2; exit 4; }
 ssh node1 "bash $TP4F_NODE_WORKROOT/replica-kit/tools/boot/boot-cluster.sh.template" || die "boot 失败（护栏信息见上）"

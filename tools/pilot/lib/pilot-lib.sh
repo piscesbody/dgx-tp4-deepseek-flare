@@ -47,11 +47,11 @@ PY
   fi
 }
 
-state_get() { "$PY" -c "import json;print(json.load(open('$STATE_FILE',encoding='utf-8'))$1)"; }
+state_get() { STATE_F="$STATE_FILE" "$PY" -c "import json,os;print(json.load(open(os.environ['STATE_F'],encoding='utf-8'))$1)"; }
 state_set_stage() {  # state_set_stage <N> <status> [evidence]
-  "$PY" - "$STATE_FILE" "$1" "$2" "${3:-}" <<'PY'
-import json, sys, datetime
-sf, n, status, ev = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+  STATE_F="$STATE_FILE" STAGE_N="$1" STAGE_S="$2" STAGE_EV="${3:-}" "$PY" <<'PY'
+import json, os, datetime
+sf, n, status, ev = os.environ['STATE_F'], os.environ['STAGE_N'], os.environ['STAGE_S'], os.environ['STAGE_EV']
 st = json.load(open(sf, encoding='utf-8'))
 st['stages'][n].update(status=status, at=datetime.datetime.now().isoformat(timespec='seconds'), evidence=ev or st['stages'][n].get('evidence',''))
 if status == 'failed': st['stages'][n]['attempts'] += 1
@@ -62,7 +62,7 @@ json.dump(st, open(sf, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
 PY
 }
 state_set_key() {  # state_set_key <key> <value>
-  "$PY" -c "import json,sys; sf='$STATE_FILE'; st=json.load(open(sf,encoding='utf-8')); st[sys.argv[1]]=sys.argv[2]; json.dump(st,open(sf,'w',encoding='utf-8'),ensure_ascii=False,indent=2)" "$1" "$2"
+  STATE_F="$STATE_FILE" K="$1" V="$2" "$PY" -c "import json,os; sf=os.environ['STATE_F']; st=json.load(open(sf,encoding='utf-8')); st[os.environ['K']]=os.environ['V']; json.dump(st,open(sf,'w',encoding='utf-8'),ensure_ascii=False,indent=2)"
 }
 
 log() { echo "[$(date '+%F %T')] $*" | tee -a "$PILOT_LOG" >&2; }

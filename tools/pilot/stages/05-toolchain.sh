@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # stage 5：GPU 频率 + 工具链。判据：四机 -lgc 生效；uv/cargo/maturin 就绪。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 for N in ${TP4F_NODES}; do
   ssh "$N" 'sudo nvidia-smi -pm 1 >/dev/null 2>&1; sudo nvidia-smi -lgc 300,2500 >/dev/null 2>&1; nvidia-smi --query-gpu=clocks.max.gfx --format=csv,noheader' \
     || die "$N 频率设置失败"

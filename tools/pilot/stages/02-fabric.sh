@@ -2,7 +2,7 @@
 # stage 2：环网。动作：netplan 渲染（干跑→人工过目→写入需在每机执行）+ 验证。
 # 判据：8 邻边 jumbo ping 全通 + 四口 RoCEv2 GID 齐 + rdma-smoke 全绿。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 echo "== 1. netplan 干跑示例（node2；口名从 preflight 报告实核后替换 ethA/ethB）=="
 bash "$TP4F_REPO_ROOT/site/render-netplan.sh" node2 ethA ethB || true
 echo "== 2. 写入需逐机人工核口名后执行（--write 走 sudo；docs/10 §10.2）=="

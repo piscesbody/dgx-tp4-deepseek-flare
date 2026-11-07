@@ -16,9 +16,9 @@ state_init
 USAGE="用法: pilot.sh status|next|report | run <stage#|next> | verify <stage#>"
 
 cmd_status() {
-  "$PY" - "$STATE_FILE" <<'PY'
-import json, sys
-st = json.load(open(sys.argv[1], encoding='utf-8'))
+  STATE_F="$STATE_FILE" "$PY" <<'PY'
+import json, os, sys
+st = json.load(open(os.environ['STATE_F'], encoding='utf-8'))
 icons = {"passed": "✅", "failed": "❌", "running": "▶", "blocked": "⛔", "pending": "·"}
 print(f"pilot 状态：当前阶段 {st['stage']}（{st['status']}）  更新于 {st['updatedAt']}")
 print(f"{'#':>2} {'阶段':<14} {'危险':<8} {'状态':<8} attempts")
@@ -32,9 +32,9 @@ PY
 }
 
 cmd_next() {
-  "$PY" - "$STATE_FILE" <<'PY'
-import json, sys
-st = json.load(open(sys.argv[1], encoding='utf-8'))
+  STATE_F="$STATE_FILE" "$PY" <<'PY'
+import json, os, sys
+st = json.load(open(os.environ['STATE_F'], encoding='utf-8'))
 s = st['stages'].get(str(st['stage']))
 if not s: print("ALL-DONE：全部阶段已通过（ soak/固件 为可选项）"); sys.exit(0)
 print(f"NEXT=run {st['stage']}（{s['name']}，危险档 {s['danger']}）")
@@ -83,6 +83,6 @@ case "${1:-}" in
   verify)
     [[ -n "${2:-}" ]] || { echo "$USAGE" >&2; exit 2; }
     SCRIPT_GLOB="$HERE/stages/$(printf '%02d' "$2")-*.sh"
-    bash $SCRIPT_GLOB --verify-only && echo "verify: PASS" || die "verify: FAIL（不改变状态；修后重跑）";;
+    if bash $SCRIPT_GLOB --verify-only; then echo "verify: PASS"; else log "verify: FAIL（不改变状态；修后重跑）"; exit 4; fi;;
   *) echo "$USAGE" >&2; exit 2;;
 esac

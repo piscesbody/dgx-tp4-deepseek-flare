@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # stage 6：源码+补丁+runtime 构建。产物 SHA 写入本集群状态（自建锚）。
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/pilot-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 source "$TP4F_REPO_ROOT/config/recipe.env"
 W="$TP4F_NODE_WORKROOT/upstream-baseline"
 mkdir -p "$W"
