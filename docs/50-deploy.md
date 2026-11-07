@@ -150,7 +150,7 @@ journalctl --user -u flare-agent      # 日志
 
 - 安装器把 flare 可执行拷到 `~/.local/lib/flare-agent/flare`，启用并重启 `flare-agent` **systemd user service**，并请求 login lingering（用户不登录也保活）。
 - 默认监听 `0.0.0.0:29900`（`--listen IP:PORT` 可改）；配对用 one-time join code（24 h 有效），可信网络可用 `--accept-first`（只放行第一个控制器，不重置既有配对）。
-- 控制器密钥 `~/.config/flare/orbit/controller.key` **mode 0600**（首次 `flare orbit` 命令生成）；节点密钥 `~/.config/flare/agent/node.key` 同为 0600；授权控制器表在 `~/.config/flare/agent/controllers.toml`。指纹 = 公钥 SHA-256 小写 hex。
+- 控制器密钥文件（`controller.key`，位于 `~/.config/flare/orbit/` 下）**mode 0600**（首次 `flare orbit` 命令生成）；节点密钥 `~/.config/flare/agent/node.key` 同为 0600；授权控制器表在 `~/.config/flare/agent/controllers.toml`。指纹 = 公钥 SHA-256 小写 hex。
 - **CPUAffinity**：源集群将 agent 服务持久化绑到快核集（`CPUAffinity=5-9 15-19`，十个 X925 快核），rank 继承同核集合；与对照项目的同核同集合判定互证，prose 方向 +4~5%。复刻时按本站快核拓扑设 `systemctl --user edit flare-agent` 并持久化。
 - **升级纪律**：替换 agent 必须整组停服再起（rank 是 agent 子进程，热换会把旧 rank 留在旧二进制上）；保留回滚锚（旧二进制 `.bak`）。
 
