@@ -1,0 +1,36 @@
+# 站点真值（复刻者本地填写，绝不入库）
+site/site.env
+cluster.env
+
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+uv.lock.tmp
+
+# 运行产物与证据（runs/soak/logs 一律落仓库外或这里不入库）
+runs/
+soak/
+*.log
+logs/
+reports/
+results/
+
+# 敏感物防线：任何私钥/凭据形态
+*.key
+*.pem
+*.p12
+id_ed25519*
+known_hosts
+.env
+*.env
+!site/*.example
+!config/*.env
+
+# 编辑器/系统
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
