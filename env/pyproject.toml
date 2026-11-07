@@ -1,0 +1,22 @@
+[project]
+name = "dgx-tp4-deepseek-flare"
+version = "1.0.0rc1"
+description = "Replica kit: DeepSeek V4.1 Flash 1017 x Flare TP4 on 4x DGX Spark (GB10) — gates, export, ops tools"
+requires-python = ">=3.12"
+dependencies = [
+    # 量具轻依赖（gate/perf/observe 工具）
+    "requests>=2.32",
+    "numpy>=1.26",
+    "jsonschema>=4.21",
+]
+
+[dependency-groups]
+# 导出重栈（torch/flashinfer git pin）不在默认组：体积大且 flashinfer 为 git 依赖，
+# 离线 wheelhouse 无法承载 git 工件——导出环境搭建见 docs/40 与 WHEELHOUSE.md。
+export = [
+    # torch==2.14.1+cu130 与 flashinfer pin(03de0b66) 按上游 pyproject+uv.lock 安装；
+    # 本组仅声明占位说明，真实导出环境在 node 上按 docs/40 §venv 重建。
+]
+
+[tool.uv]
+# uv.lock 由源集群 node1（aarch64 Linux）生成后入库；Windows 生成的 lock 平台目标无效。
