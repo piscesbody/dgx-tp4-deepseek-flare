@@ -1,0 +1,270 @@
+# 70 — 不达标排障
+
+> **可信级别（按小节）**
+>
+> | 小节 | 级别 | 依据 |
+> |---|---|---|
+> | 调试纪律 | ✅ 方法论 | 源集群多窗复盘沉淀的通用纪律 |
+> | 70.1 启动类 | ✅ | SETTLE/preseed/orbit 均为源集群实测事故与固化修复 |
+> | 70.2 网络/RDMA | ✅ | GID 洞两代实测修复法；Xid 13 为上游 open issue（#137），预案已演练 |
+> | 70.3 质量类 | ✅ | GSM8K 失准有同版本重复跑实证；eqgate 有 6 双靴证据 |
+> | 70.4 性能类 | ✅ | 同格极差 52% 等 4 项均为源集群实测 |
+> | 70.5 稳定性类 | ⚠️ NaN / ✅ KV·OOM | **NaN 根因开放**（源集群亦未解），本节为当前最佳认知（2026-11-04/07）；KV/OOM 有源码级定位与用户红线令 |
+> | 70.6 构建/导出类 | ✅ 坑清单 | 十坑为源集群从零重建实录；复刻时应逐坑对照（docs/90 §C2 标注未在第二集群复验） |
+
+---
+
+## 70.0 调试纪律（先读这节再排障）
+
+1. **最简假设优先**：先查量具/配置/协议这些便宜的解释，再查权重/图/内核这些贵的解释。历史教训：qeval 全 FAIL 先怀疑"质量灾难"，真因是鉴权 401；"官方 prefill 高 6–21%"先怀疑部署缺陷，真因是两条腿预热协议不同。
+2. **单因子变更**：一次只动一个变量；补丁分件留 diff/SHA 与撤回方法。源集群 NaN 狩猎 6 轮失败的真实根因是**候选基底血统错误**（58 文件差异）——先确认构建基底血统再写补丁。
+3. **外部参照先行**：能用外部锚定的先锚定再动手——质量对官方云基线（`tools/gate/baseline/`）、性能对社区冻结量具（合同逐项核对后再比）、部署对 HF 官方包/README 区间。外部参照使"是我坏了还是它本来就这样"变成可测量问题。
+4. **原始失败不改写**：排障产出的原始失败、日志、SHA 保留原样；判读错了就追加更正记录，不覆盖原文。
+5. **实验窗先停浸泡 logger、摘 autoheal**（见 70.4 条 4 与 60.8）。
+
+---
+
+## 70.1 启动类
+
+### 70.1.1 health 200 但一请求就整组崩（RoCE 握手毒化）
+
+- **症状**：起服后 `GET /health` 已返回 200，首个推理请求触发 `tensor-parallel peer failed: RoCE collective on rank 2 timed out … the transport is poisoned`，四机 rank 全部退出。
+- **最快判别**：看 rank 日志——四机都已完成 `Serving rank N of 4` 说明加载正常；崩在**第一个请求**而非加载期 ⇒ 握手毒化而非模型问题。
+- **根因**：**rank0 的 HTTP server 先于四机 collective 握手可用**。health 200 只证明 HTTP 层活了，此刻发请求会毒化传输层并拖垮整组。
+- **处置**：整组 STOP 后正规重启（见 70.1.3）；重启后等满稳定期再发请求。
+- **预防**：任何依赖 health 的自动化（起服链、浸泡探针）必须在 health 200 后**再等稳定期（SETTLE，默认 60s）才发首个请求**。本仓 [`tools/boot/wait_health.sh`](../tools/boot/wait_health.sh) 已内建该语义：首个 200 后持窗 60s 并复验（`SETTLE` 环境变量可调；持窗期翻动则 exit 2）。**health 200 ≠ 全组就绪。**
+- 来源：源工单 20261027-flare-v08-cap128/PEER-DIST-PROBE.md §7.4。
+
+### 70.1.2 起服分发暴慢 / node1 磁盘暴涨（preseed 失效）
+
+- **症状**：boot 日志出现大量 `sending` 行（源集群实测 185 行、全部发往 node1 自己），controller 分发阶段十几分钟、起服到 health 200 约 16 分钟（正常 <1 分钟分发 + 50 秒起服），node1 缓存目录从硬链变真拷贝（磁盘多占约 489 GB）。
+- **最快判别**：`grep -c sending <boot日志>`——0 为正常；boot 脚本输出 `PRESEED-WARN rc=…` 即预置失败（失败不阻断起服，自动退回全量复制）。
+- **根因**：preseed 脚本按 `<deployment id>-<model.safetensors 字节数>` 目标目录 `cp -alT` 硬链预置 orbit 期望的缓存目录。两个失效面：① 调用走 `bash "$(dirname "$0")/preseed-cache.sh"` 相对定位——boot wrapper 被复制/symlink 到别处、或脚本与 boot 不同目录时即失效；② 换包后 deployment id 变 → 目标目录名变，`ENTRY` 变量没跟着算。
+- **处置**：停服窗内按新 deployment id 重算 ENTRY，从 boot 脚本同目录调用 preseed，再起服。
+- **预防**：换包必换 ENTRY（不写死目录名）；preseed 调用固定走脚本同目录定位；起服后 `grep -c sending` 归零作为 boot 验收项。
+- 来源：源工单 20261027-flare-v08-cap128/PEER-DIST-PROBE.md §7（sending 185→0、16min→50s）。
+
+### 70.1.3 orbit 组残留双栈 / 旧代混入
+
+- **症状**：起服后出现两个组或新旧两组并存；或新组起了、旧组进程仍在吃内存/QP；health 抖动。
+- **最快判别**：`flare orbit status --cluster "$TP4F_ORBIT_CLUSTER"`（经 `tools/lib/site.sh` 加载）——数运行中的组与 rank 数；`pgrep -af flare` 看是否有上一代 PID 残留。
+- **根因**：停服只停了 supervisor 没停 marker / 旧组未精确退出就起新组 / 凭历史 PID 手工操作。
+- **处置**：`orbit stop <组名>` 精确停组 → 核 health 000、四机 rank 进程 0 → 再起新组。禁止强删锁、禁止另启第二控制器、禁止裸启旧代、已关闭窗不复用。
+- **预防**：起服前先核四租约与控制器身份；整组停止与精确对象退出核验后再释放；唯一生命周期。
+- 来源：源工单 20261106-reboot/CLOSEOUT.md（orbit stop rc=0 → health 000 → 四机 rank 进程 0 的标准序列）；集群纪律（AGENTS 铁律）。
+
+---
+
+## 70.2 网络/RDMA 类
+
+### 70.2.1 GID 地雷（RoCEv2 GID index 洞）
+
+- **症状**（三症候任一）：① 通信握手报 `ibv_modify_qp failed with 61 No data available … local GID index 3, local GID ::`；② 起服报 "1 of 2 RoCE rails" 拒绝起服（flare 硬默认 PREFERRED_GID_INDEX=3，洞口被过滤）；③ worker `Exited (247)` 反复重启。**系统层全绿**（IP/link/ethtool 正常）是本病的签名——纯槽位布局问题。
+- **最快判别（三步，只读 30 秒）**：
+
+```bash
+show_gids | grep -v fe80                      # ① 看表：每口应有 idx3 = RoCE v2
+cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 = "RoCE v2"
+# ③ 判读：正常紧凑形态 idx0 空位/v1、idx1 v2 link-local、idx2 v1-IPv4、idx3 v2-IPv4；
+#    缺 idx3（或 v2 落到 idx4）即洞。
+```
+
+- **根因**：断电/硬重启后接口初始化乱序，rdma_cm 重建 GID 表出现索引洞；换内核后也曾出现（某口 GID 落 idx4、idx3 空）。
+- **处置**（两代实测修复法，按序试）：
+  1. **IP 环回**（逼 rdma_cm 重建紧凑表）：对洞口 `ip addr del <现地址> dev <netdev> && ip addr add <同地址> dev <netdev>`。IP 消失窗口毫秒级，**必须停机窗**做；HCA→netdev 名动态查 `gid_attrs/ndevs/`。
+  2. **驱动重载**（换内核场景实测有效）：`rmmod mlx5_fwctl mlx5_core && modprobe mlx5_core`（停机窗内安全）。
+  3. 修完立即重跑三步断言复审该口。
+- **预防**：**每次 reboot/断电后必查 show_gids**，四口 v2 GID 齐 index 3 才起栈（site.env 的 `ROCE_GID_INDEX` 缺省 3，与上游硬默认一致）。注意区分**开机瞬态**：重启后第一次采样可能少一个口（GID 未填充完），约 1 分钟后复采样；持续缺项才按洞处理，瞬态不当作已修复也不当作已复发。
+- **兜底**：若四机整体一致地修不回 index 3，可四机**整体**切 `ROCE_GID_INDEX=2`（集群 index 必须一致，绝不单机改）。
+- 来源：源工单 GID 修复 runbook（断电事故定谳）、20261102-kernel64k-window（换核附带事故）、20261106-reboot §三（瞬态判例）。
+
+### 70.2.2 MTU / jumbo 失败
+
+- **症状**：QSFP 链路 ping 通但大消息/RDMA 吞吐异常；或起栈报传输错误。
+- **最快判别**：`ip link show <fabric口>` 逐口查 MTU——四个 fabric 口（每机）应全为 9000。
+- **根因**：netplan/网络配置未生效或被覆盖。**MTU 与 GID 洞相互独立**：断电不伤 MTU（GRUB/配置持久），GID 洞不伤 MTU——别把两个病混诊。
+- **处置**：按 [docs/10](10-fabric.md) 的布线与 netplan 渲染重刷该口配置（`FABRIC_MTU=9000`，site.env 键）；复核四边互通。
+- 来源：源工单 G0 报告（四口 MTU 9000 全 up 实测）、GID runbook 复核清单（"MTU 十六口全在 ✅"与 GID 洞并列独立项）。
+
+### 70.2.3 Xid 13（导出期 GPU 错误）
+
+- **症状**：导出（图捕获/内核调优）期间 GPU 报 Xid 13；典型伴随日志 `Warm compiled forwards` 阶段 `Illegal Instruction`。
+- **最快判别**：`dmesg -T | grep -i xid` 采集原文；定位崩溃发生在哪个导出阶段。
+- **根因**：上游 issue #137（GB10 TP4 导出 Xid 13）**未解**；与源码血统相关——某修复提交不在你的树里时，此路径必炸。
+- **处置**：**"Warm compiled forwards" 出现 Illegal Instruction 即中止窗口**，勿反复重试（每次重试都是十几分钟 GPU 工作作废）；保留 dmesg 与导出日志；回滚到上一个可用基座；对照上游 #137 与你的源码血统（核对修复提交是否在树内）。
+- **预防**：导出前做血统核查（本仓 `patches/` 与 `config/recipe.env` 锚定的源码 commit）；单机先行再推四机；导出期 OOM 苗头（MemAvailable 骤降）同样中止。
+- 来源：源工单 20261105-upstream-inventory/INVENTORY-20261105.md（#137 open）、20261031-lux-gap-2/PREREG-V8-B1W4.md §二/§五（中止预案）。
+
+---
+
+## 70.3 质量类
+
+### 70.3.1 GSM8K 判定"失准"（同一版本两次跑在 PASS/FAIL 之间跳）
+
+- **症状**：同一权重同一服务，GSM8K marker 总数 474 vs 480（一次判 FAIL 一次 PASS）；隔一天 486 vs 476（ALIGNED / NOT-ALIGNED 各一次）。
+- **最快判别**：看判据用的是不是「marker 总数差 |Δ|≤3」——是，则判读无效。
+- **根因**：「|Δ|≤3」是 0.6σ 门限，**误杀率 >50%**——测的是抽样运气不是质量（`tools/gate/align.py` 头注释原文证据）。
+- **处置**：走 v2 判据——逐题配对 McNemar（p≥0.05）+ 逐题一致率 ≥0.930 辅判 + **同版本重复臂零分布自检**（重复臂自身 p<0.05 ⇒ 当天 UNSTABLE，判读无效）。`run-gate-v2.sh` 已内置；旧判决按新门重判。
+- **预防**：任何 GSM8K 数判必须带重复臂；"p≥0.05 ≠ 等价"（严格非劣需 TOST δ=2pp、n≈1570/臂，500 题功效不足——`quality_gates.gsm8k.method` 注明）。
+- 来源：源工单 20261031-lux-gap-2/P0B-GSM8K-PAIRED-GATE.md（证据）、TODOLIST-V6 P0-1（修门决策）。
+
+### 70.3.2 eqgate v1 逐字门翻面
+
+- **症状**：同一冻结基座，eqgate v1 一次 18/18、另一次 16/18；失败题在 `st_pow2`/`st_colors`/`json_sq10`/`st_hex32`/`code_rev_sig` 之间漂移；差异全是大小写/空格/补零/分号/围栏。
+- **最快判别**：看 DIFF 行——差异落在表现层（字符风格）还是语义层（值/顺序/结构）。表现层翻面 = v1 门已知物理现象，**不是质量退化信号**。
+- **根因**：提示词未约束表现层，模型在这些 token 上概率近均匀；靴间浮点路径差异（图形状/缓存路径/adaptive 宽度）足以翻面；官方 API 同题也翻（`st_pow2` 5 次 2 变体、`st_colors` 3 变体）。**逐字相等不是该模型跨靴的物理量。**
+- **处置**：判定走 eqgate v2 语义门（capture 20/20 + verify 3×3 全过）；v1 的逐字判定保留为历史记录不覆盖。
+- **预防**：不要因 v1 翻面回滚/重测翻盘；capture 黄金集只在同靴内有效，换基座/改 prompt 必须重新 capture（见 70.3.4）。
+- 来源：源工单 20261106-flare-ds-quality-perf-plan/reports/EQGATE-REPRO-REVIEW.md（6 双靴证据）、PREREG-EQGATE-V2.json。
+
+### 70.3.3 needle prompt_tokens 与基线不相等
+
+- **症状**：本地 needle PASS（答中魔码）但 `prompt_tokens` ≠ 394,714（`quality_gates.needle_600k.expected_prompt_tokens`）。
+- **最快判别**：`tools/gate/align.py` 会逐位比较 magic 与 prompt_tokens；magic 一致而 token 数不等 ⇒ tokenizer/模板身份不一致。
+- **根因**：prompt_tokens 是 **tokenizer 一致性指纹**。同 prompt 两边 token 数不等 = tokenizer/词表/模板与基线不同代——指向**权重或导出包身份问题**（错包、错 revision、模板被改），不是长上下文能力问题。
+- **处置**：先核包身份（`PACKAGE_PRIMARY_SHA256` 对 `config/recipe.env` 锚、`flare inspect`）；再核模板文件逐字节；两者都对再查 needle 脚本参数（seed/form 必须与基线一致，align 会校验）。
+- **预防**：needle 钉死 `--seed needle-20261030 --form r1`；换包后先跑 needle 当 tokenizer 冒烟。
+- 来源：`tools/gate/align.py` check_needle（严格相等断言）；20261030-official-api 工单（双方 394,714 逐 token 相等的基线事实）。
+
+### 70.3.4 黄金集失效 / 想补造黄金集
+
+- **症状**：旧 golden 校验报 `ct=null` / 缺 `finish` / 跨靴来源不明；或想"拿新靴数据补齐旧黄金集"。
+- **最快判别**：`run-gate-v2.sh` 前置的 `eqgate validate` 会先离线核黄金集——无效时脚本不发任何推理请求直接退出 2。
+- **根因**：黄金集是**捕获时刻**的测量，跨靴/跨基座不可补造（补造 = 用被测物自我证明）。
+- **处置**：另开窗重新 capture（eqgate v2：`capture <新label>`，20/20 语义稳定才有效）；capture 出语义不稳定项先修提示词，**不允许把语义不稳定项登记为 golden**。
+- **预防**：黄金集文件命名带 label 与日期；组合验收政策原文纪律："无效旧 golden 不得补造"。
+- 来源：`tools/gate/run-gate-v2.sh` 行内纪律注释、20261102-performance-window/COMBINATION-POLICY.md。
+
+---
+
+## 70.4 性能类
+
+### 70.4.1 C1 读数低于预期（先拆格再下结论）
+
+- **症状**："decode 只有 XX tok/s"——一个不分格的单值。
+- **最快判别**：先问四格拆解（prose/code × 思考/非思考）。此负载最快/最慢差约 **2.08 倍**，不存在"Flare 的 decode 速度"这个单值；最低格（思考 prose ~60）与最高格（非思考 code ~125）是两个不同的量。
+- **根因**：C1 波动的合法来源：同格 3 次极差 **5–8%**；Engram readiness 等待占 replay GPU 时间 0.27–2.09%（随格不同）；接受长度随任务类型大幅变化（非思考 code ~0.90 vs 思考 prose ~0.46）。
+- **处置**：同靴 ≥3 次取中位 + 记极差；与基线比必须同格、同时段配对；**不可报单值**。若某格显著低于基线带（`perf_gates.decode_c1_tok_s` / `perf_gates.c1_geo`），先查接受率（`accepted/offered`）有没有漂移——接受长度掉了归因在 draft/验证层，不是"引擎变慢"。
+- 来源：源工单 20261102-performance-window/C1-DIAGNOSIS.md（四格实测表）。
+
+### 70.4.2 组合调优后"回退"判定
+
+- **症状**：多个小收益项组合后，有人把各单项历史百分比相加宣称总增幅；或组合实测低于相加值判"回退"。
+- **最快判别**：问总增幅怎么算的——**直测 S(final)/S(固定基线) − 1** 才是成绩；单项相加/相乘不是。
+- **根因**：组合存在收益重叠、资源争用与正负交互，单项百分比不可加。
+- **处置**：直接测最终组合对固定基线的总增幅（同场景同口径）；硬失败（错误输出、语义偏离、内存超限、稳定退化、机制在本底座不存在、现役已包含）一票否决，不得以"可叠加"放行；组合出问题时去掉一件或二分拆解定位交互。
+- **预防**：每件保留独立 diff/SHA 与撤回方法；单项不设最小百分比硬线（小稳定收益可积累），但质量门不降。
+- 来源：源工单 20261102-performance-window/COMBINATION-POLICY.md。
+
+### 70.4.3 热漂移误判（把漂移当回退，或把回退当漂移）
+
+- **症状**：上午/下午同二进制读数差 ~5%；同格连跑三次 65.7 / 79.7 / 99.7（极差 52%）；跨窗对比出现 ±10% "差异"。
+- **最快判别**：三次读数是同格连跑吗？间隔多长？有无同时段配对臂？——没有配对臂的判读一律不作数。
+- **根因**：GB10 统一内存 + 被动散热，时钟/温度/宿主活动对 DE 的影响靴间 ±5%、单格 ±9%；极端同格连跑极差实测 52%。GSM8K 端到端 ct/s 同服务隔 30 分钟可差 17%。
+- **处置**：回退/收益判定必须**同时段配对 + ≥3 次取中位 + 记录极差**；跨窗只比方向不比绝对值；历史 v0.24 因 GSM8K Δ−4 被否的旧判决已按失准门重审——用失效门得出的否决不可直接沿用。
+- 来源：源工单热漂移配对纪律（2026-10-22 立、10-30 加严）、TODOLIST-V6、20261105-evaluation-system/PLAN.md §3（温度门 <55°C、同小时交错、null arm）。
+
+### 70.4.4 矩阵跑报 BUSY / CONTAMINATED
+
+- **症状**：`matrix_client.py` 报 `BUSY before burst`（开测时 `flare_active_requests ≠ 0`）或 `CONTAMINATED admissions=N want C`（突发后 admissions ≠ 并发数）。
+- **最快判别**：**这是守卫在工作，读数已作废，不要采信任何数字**。查谁在偷请求：浸泡 logger 的 5 分钟探针、autoheal、残留的上一轮量具进程（`pgrep -af "qeval_local|gsm8k_runner|needle_local|matrix_client"`）。
+- **根因**：量具窗不独占。源集群真实事故：旧浸泡 logger 探针落入 c4 测量窗 → CONTAMINATED admissions=5 want 4。
+- **处置**：停掉污染源（`systemctl --user stop soak-logger` 等）→ 重跑该段（label 目录残留时脚本会拒建，换新 label）。
+- **预防**：实验窗/量具窗开窗第一步停 soak-logger、摘 autoheal；`perf_gates.bench_protocol.exclusive_window` 四件套照做。
+- 来源：源工单 20261106-flare-ds-quality-perf-plan/reports/W10-RECEIPT.md §4、20261030-official-api（pkill 只杀外壳、子进程孤儿抢服务的守卫起源）。
+
+---
+
+## 70.5 稳定性类
+
+### 70.5.1 NaN / device error 6
+
+> **⚠️ 可信级别：根因开放。** 本条为**当前最佳认知（2026-11-04/07）**，源集群同样未解；上游 NaN 家族 issue（#14、#201–#205）仍 open。以下只写已证实的事实、已知止损与监测点，**不写"已定位根因"**。
+
+- **症状**：解码中个别请求输出 NaN / 服务报 `device error 6`；可能随后 rank exit / 整组退出。
+- **已证实的事实（当前认知）**：
+  - 频率假设已**推翻**（四机统一 2500 后第一批即复现，频率不是肇因）；
+  - 六次捕获形状全同（单行、前缀干净、NaN 后缀、切口随步漂移、error6 同帧）⇒ **图内时序竞态**为当前工作假设（尚未终判，读写时序错位与平台可见性两分支未二分完）；
+  - 触发是概率性的（实测约 3 命中/17 批满载），靠满载"撞"NaN 不可靠；
+  - NaN 不是权重损坏的证明（扫描无 NaN 编码不证明权重逐字正确，也不证伪）。
+- **已知止损（部分有效）**：诊断链逐层消元后，**fence 56270 事件中 NaN 后服务存活**（此前版本同事件整组退出）——请求级降级 + 中毒行 confidence 清零的止损组合在实测中让服务带伤存活。**止损 ≠ 根治**：完整质量门未在止损态复验，不能等同生产可用。
+- **处置（发生时）**：① 停浸泡、停止一切测量，**保留原始日志/首错载荷**（不可改写）；② 整组 STOP 后正规重启（唯一生命周期，不裸启旧代、不凭历史 PID 恢复）；③ 记录 fence 号、graph 号、秩、形状四要素；④ 重启后重跑 E0 + 短验再恢复服务。
+- **监测点**：浸泡 `probe.jsonl`（探针空回/HTTP 非 200）、orbit status 的 "exited with status"、`/metrics` 无 NaN 计数项时以 probe 兜底、dmesg 的 Xid/device error。浸泡作废条件见 60.8。
+- **复刻集群姿态**：遇到 NaN 不必阻塞部署验收——源集群基座冻结与 P1-v2 PASS 均在 NaN 开放的背景下完成（浸泡/晋升窗口里 NaN=0 是硬门，出现即停）。逐层狩猎与上游修复跟踪属源集群持续线，复刻集群记录现象、按上面处置恢复即可。
+- 来源：源集群 NaN 狩猎系列工单（2026-11-04 窗 9 为止的认知边界，原文保留不改写）。
+
+### 70.5.2 KV 池缩水（靴间 KV 抖动）
+
+- **症状**：同一包同一机，KV `flare_total_kv_tokens` 靴间明显不同（历史散布 4.93M–15.34M）；拿不同靴的性能数字互比。
+- **最快判别**：查起服前等待——停服到起服间隔 <1 分钟，基本就是它；对照 `config/recipe.env` 参考值（rank0 21,816,192 / peers ~21,029,760）。
+- **根因**（源码级定位）：KV = min(可用内存路径, cap 路径) ÷ `KV_BYTES_PER_TOKEN`（890 B/tok）。**散布根因 = 停服后 ~15 秒就起下一靴**：旧进程数十 GiB 的 UMA 未释放完，先起的靴吃掉残余内存，可用路径变小。
+- **处置**：起服等待门——node1 `MemAvailable ≥ KV_MEM_GATE_GIB`（30 GiB）才允许起服（轮询、超时 ASSERT-FAIL）；cap 路径用 `--memory-limit` 绝对占用钉死。首靴读实际 KV，按偏差调 cap 重启一次。
+- **预防**：boot 脚本固化两件套（等待门 + cap）；**不同靴的 KV 不同时，性能数字不可比**——比较前提是 KV 同带。
+- 来源：源工单 KV 池公式（源码解出）、`config/recipe.env` KV 段。
+
+### 70.5.3 OOM 红线（UMA 整机死机）
+
+- **症状**：整机卡死/失联，SSH 不通，只能断电重启。
+- **最快判别**（事前，不是事后）：GB10 是统一内存（CPU/GPU 共享同一物理池），**没有进程级 OOM killer 兜底，OOM = 整机死机**。任何吃内存动作前先看两件事：服务在不在线（`curl "$TP4F_API_URL/health"`）、可用内存多少（`free -g` 的 available）。这一步是义务。
+- **根因**："忘了服务还在线，就启动一个吃内存的东西"。实测参考：服务在线时 node1 可用约 25 GiB；停服后约 117 GiB。编译 spike、大导出、新常驻进程、大批量 IO/mmap 都按停服后的水位算预算。
+- **处置**（预防性，OOM 后只能断电）：吃内存动作**停服做**，或套上限 `systemd-run --scope -p MemoryMax=…`；停服前摘 autoheal 并复核 crontab 活跃行 0，做完复位复核。
+- **预防**：KV 起服等待门（70.5.2）本身就是本红线的服务侧实现；cap 失败模式是启动拒绝（显式报错），不会 OOM——宁要显式拒绝。
+- 来源：用户红线令（2026-10-30，含后续澄清）+ 源工单内存账实践。
+
+---
+
+## 70.6 构建/导出类
+
+### 70.6.1 导出环境坑清单（十坑，从零重建实录）
+
+复刻集群第一次搭导出环境时**逐坑对照**；坑 #9 之后新增的全量 import 体检是总闸。
+
+| # | 症状 | 根因 | 处置 |
+|---|---|---|---|
+| 1 | `ModuleNotFoundError: rich`（错误显示层先炸，掩盖真实错误） | venv 缺 CLI 依赖 | 装 rich，否则任何错误都只看到 rich 缺失 |
+| 2 | `--no-weights requires an existing blob cache` | 脚本查 `packages/blobs` 子目录，实际 blob 在 `~/.cache/flare/blobs` | 建符号链接对齐两个路径 |
+| 3 | `requires FlashInfer` | `source_identity()` 用 `find_spec("flashinfer")` 探测 | 按上游 pyproject 的 git pin 安装（`FLASHINFER_PIN=03de0b66`，`config/recipe.env`） |
+| 4 | `No module named 'flare_heliopause'` | 扩展不在 PyPI/uv 索引 | 从 uv 解包归档（`~/.cache/uv/archive-v0/…`）拷 `flare_heliopause` 包 + dist-info（见 70.6.3） |
+| 5 | peer 报 `flare executable is missing` | checkpoint ring 要求 peer 有 flare 二进制 | 往 peer 的源码树 `flare/target/release/flare` 放二进制（拷 agent 附带件） |
+| 6 | `no local interface holds 0.0.0.0` | `--rendezvous 0.0.0.0` 被当本地接口名解析 | rank0 绑环网地址 `$TP4F_RENDEZVOUS_ADDR:$TP4F_RENDEZVOUS_PORT` |
+| 7 | peer 连不上 rendezvous | join 用了管理网地址，peer 只有 QSFP fabric 路由 | join 一律用 fabric 地址（`RENDEZVOUS_ADDR`，链路 4 上的 node1 地址）；SSH 只走 node1 |
+| 8 | `No module named 'transformers'` | Engram 表准备要 tokenizer | 装 transformers |
+| 9 | 全部调优跑完（约 40 分钟）后在**签名发布**最后一步 `No module named 'cryptography'` —— GPU 工作作废 | 逐个撞缺失模块 | **装完核心依赖立刻做全量 import 体检**：AST 扫描 ignition/heliopause 全部顶层第三方 import 逐个 `find_spec`（脚本见源工单 §7），MISSING 为空才开导出 |
+| 10 | 第二次跑完（约 12 分钟）后组装失败：`--no-weights requires cached payload <hash>` | payload blob 按内容哈希命名，切块边界来自模型布局；**换 plan（并发/chunk/投机宽度/压缩）→ 布局变 → 全部 blob 未命中** | `--no-weights` 只用于**同 plan** 重导出（改 serving 参数/重签）；动图参数必须全量导出 |
+
+- 来源：源工单 20261027-flare-v08-cap128/EXPORT-ENV-RECIPE.md（8 坑 + 2 补记）。复刻命令模板见 [docs/40](40-build-export.md)；flags 冻结原文在 `config/recipe.env EXPORT_FLAGS`。
+
+### 70.6.2 `uv --offline` 装不上（无 wheel 索引）
+
+- **症状**：`uv pip install --offline torch` 报 `not found in the cache`。
+- **根因**：uv 缓存里只有**解包归档**，没有 wheel 索引——`--offline` 需要的是索引化 wheel，不是归档。
+- **处置**：有外网节点直接联网装（torch + nvidia 全家约 5 GB）；无外网走网盘 wheelhouse（[`env/WHEELHOUSE.md`](../env/WHEELHOUSE.md) + `env/bootstrap-offline.sh`，逐件 SHA256 校验）。注意 git 依赖（flashinfer fork pin）**无法进 wheelhouse**，需单独以 `git+https://…@<pin>` + SHA256 记录分发。
+- 来源：源工单 EXPORT-ENV-RECIPE §1。
+
+### 70.6.3 heliopause 扩展从哪来
+
+- **症状**：venv 里找不到 python 扩展，源码构建又不确定要编哪个 crate。
+- **根因**：`helios` crate 是 `rlib`，**不产出 python 扩展**；`flare_helios` 根本不需要——只有 `flare_heliopause`（maturin 包）被 ignition 导入。
+- **处置**：从 uv 解包归档 `cp -a <archive>/flare_heliopause <archive>/flare_heliopause-0.1.0.dist-info <venv>/lib/python3.12/site-packages/`；或从既有 venv 直接拷。导出工具链若用 export-econ 变体，包布局为 `dist-export-econ/flare_heliopause/`（见 70.6.4）。
+- 来源：源工单 EXPORT-ENV-RECIPE §2。
+
+### 70.6.4 包布局：裸 .so 放顶层 = ImportError
+
+- **症状**：自建/工具链产出的 dist 起包时报 `ImportError`（python 原生扩展子模块布局错误）。
+- **根因**：maturin 产出必须是**包目录**形态：`flare_heliopause/__init__.py` + 内层同名 `.so`；裸 `.so` 放顶层不是合法 python 包。源集群 export01 失败的第一事故就是它（原件保留，修正后另起 export02）。
+- **处置**：按 `dist-export-econ/flare_heliopause/` 同构布局摆放；PYTHONPATH 指向 dist 根（`PYTHONPATH=<dist>:<flashinfer-tip>:<venv site-packages>`）。
+- 来源：源工单 20261105-export-economics/CLOSEOUT.md §二（包布局行）、20261104-upstream-baseline/ACCEPTANCE-STATUS.md（export01 失败如实保留）。
+
+### 70.6.5 flashinfer pin 三代沿革（对齐 pin，别混装）
+
+| 代 | pin | 时期 | 备注 |
+|---|---|---|---|
+| 1 | `622cec10` | 2026-10-21 调研/首建期 | 早期 fork pin，已过时 |
+| 2 | `3563f331` | 2026-10-23 硬件 mesh 窗 | 站点补丁曾针对此 pin |
+| 3 | **`03de0b66`** | **现役** | `config/recipe.env FLASHINFER_PIN`；上游 pyproject 同 pin |
+
+- **症状**：导出报 flashinfer 缺失/不兼容，或 runtime 加载与导出期内核行为不一致。
+- **最快判别**：venv 里实际安装的 flashinfer commit 是否等于 `FLASHINFER_PIN`。
+- **处置**：统一到现役 pin 安装（git pin + `find_spec` 探测通过为准）；站点层 flashinfer 工具树（如 flashinfer-tip）与 venv 内 pin 分开放置，PYTHONPATH 顺序明确。
+- **预防**：换 pin = 新配方，走 [docs/80](80-versioning.md) 定版流程；pin 前进通常需重导出 + 浸泡（上游 #106 家族经验：pin 变更不便宜）。
+- 来源：源工单 flare-line REPORT-PHASE1（pin 1）、hardware-mesh REPORT（pin 2）、`config/recipe.env`（pin 3）。

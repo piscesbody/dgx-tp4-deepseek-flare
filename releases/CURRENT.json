@@ -1,0 +1,10 @@
+{
+  "version": "v1.0.0-rc",
+  "releasedAt": "2026-11-07T13:50:00+08:00",
+  "status": "RC",
+  "receipt": "releases/2026-11-06-base-e2ee0ea4/receipt.json",
+  "previous": null,
+  "tag": "v1.0.0-rc",
+  "summaryZh": "首版 rc：2026-11-06 冻结基座（上游 972e28e4+host64+CX7，runtime e2ee0ea4，包 051842 tier B）配方 + 质量门/性能门量具 + 十章复刻手册。正式 v1.0.0 待 soak 达标与 promotion 批准。",
+  "summaryEn": "First release candidate: frozen-base recipe (upstream 972e28e4 + host64 + site CX7, runtime e2ee0ea4, package 051842 tier B), gate tooling, and a ten-chapter replication manual. v1.0.0 pending soak pass and owner promotion."
+}

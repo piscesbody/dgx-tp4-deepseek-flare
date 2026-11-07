@@ -1,0 +1,299 @@
+# 60 — 验收：质量门 + 性能门
+
+> **可信级别（按小节）**
+>
+> | 60.1 验收总览与判定链 | ✅ | 源集群 2026-11-06/07 冻结窗（短验 + p1full + P1-v2）实录 |
+> | 60.2 质量门逐件 | ✅ | 量具工具在源集群多窗复验；官方基线 2026-10-30 实测冻结 |
+> | 60.3 对齐判定（align.py） | ✅ | v1 失效证据与 v2 判据均为同版本重复跑实测 |
+> | 60.4 性能门 | ✅ 口径与协议 / ⚠️ c8·TTFT | decode 矩阵、pr64k 为冻结量具实测；c8 厂商工具与 TTFT 探针**本仓未收录**（docs/90 §C1 待获取），数字仅作对照带 |
+> | 60.5 量具纪律清单 | ✅ | 五条均源自源集群事故与实证（含同格极差 52% 事故） |
+> | 60.6 采样契约 | ✅ | 1,080 请求在线探针 + 运行时源码定位；上游设计文档核对 |
+> | 60.7 成果基线表 | ✅ 数字 / ⚠️ 用法 | 数字为源集群实测；**对复刻集群只是对照带，你站基线必须以自身首测建立** |
+> | 60.8 浸泡 soak | ✅ 协议 / ⚠️ 时限 | 60s 采样 + 5min 探针协议已在源集群运行；24h 达标判定随窗口推进，以实跑为准 |
+
+判定阈值一律以 [`config/gate-thresholds.json`](../config/gate-thresholds.json) 为准，本文引用其键名（如 `quality_gates.qeval.min_agree_rate`）。配方身份锚在 [`config/recipe.env`](../config/recipe.env)。
+
+---
+
+## 60.1 验收总览：三层判定链
+
+| 层 | 跑什么 | 判什么 | 何时用 | 明确不作什么 |
+|---|---|---|---|---|
+| **E0 身份** | health 200 + `/v1/models` + 四秩二进制 SHA + KV 计数 | 与 `config/recipe.env` 锚一致（`UPSTREAM_MAIN_SHA` / `RUNTIME_SHA256` / `PACKAGE_NAME` / `PACKAGE_PRIMARY_SHA256` / `BOOT_SHA256`） | 每次起服后 | 不替代任何质量门；通信正常 ≠ 模型就绪 |
+| **短验** | golden 300 + qeval 75 + eqgate v1 18 + needle 600k | 对照 `quality_gates.golden_v11.screen_min`（290）、qeval 同分带、needle PASS | 换 boot 参数、换组、日常回归 | **不作 ALIGNED、不作 promotion**（源集群冻结收口明确限制） |
+| **完整 P1** | `tools/gate/run-gate-v2.sh` 五步 + golden/canary + 扩展项 | 退出码 0=ALIGNED / 1=NOT-ALIGNED / 2=INPUT_INVALID / 3=UNSTABLE | runtime 或包变更的晋升窗 | 预注册判据跑完不改；gate rc=1 为终局，不重测翻盘 |
+| **P1-v2 复合** | 完整 P1 全部子门 rc=0 **且** eqgate v2 PASS | `quality_gates.p1_v2.gate` = "gate 全子门 rc=0 + eqgate v2 PASS ⇒ P1-v2 PASS" | 晋升判据（用户 2026-11-06 接受，P1-v2 = PASS） | 原 P1 v1 逐字判定的 NOT-ALIGNED **原样保留为历史**，不覆盖不改写 |
+
+要点：
+
+- **短验通过 ≠ 完整质量门通过**。源集群 2026-11-06 冻结收口原话限制："短验通过不等于完整质量门通过；不得用本收口作 ALIGNED、非劣或 promotion 证据。"
+- 逐字 eqgate v1 的 16/18→17/18 波动不是退化信号（见 60.2 eqgate 节）；**不要**因为 v1 逐字门翻面而回滚或重测。
+- 验收顺序：E0 → 短验 → 性能门（配对）→ 完整 P1 + eqgate v2 → 浸泡。质量门不过不进性能测量（不烧矩阵时间）。
+
+---
+
+## 60.2 质量门逐件
+
+### 60.2.1 qeval 75 题
+
+- **是什么**：75 题自动评分集（code 25 / reason 16 / math 14 / json 8 / format 7 / prose 5），题集与 checker vendored 于 `tools/gate/qeval_tasks.py`（MIT，knapcio），无 LLM 判分，分数可复现。并发 1。
+- **判定**：逐题 pass/fail 一致率 ≥ `quality_gates.qeval.min_agree_rate`（0.933）**且**通过数差 ≤ `quality_gates.qeval.max_abs_delta_vs_official`（2）。
+- **参考读数**：官方云 71/75；本地短验 71/75、完整 P1 72/75。失败集允许 1 题级漂移（官方挂 `code_interval_intersect`/`json_count`/`json_escape`/`math_m9`；本地曾挂 `code_word_wrap` 换掉 `json_count`）——align 输出会打印"失败集合不同"作**注意**项，不构成硬门失败。
+- **用法**：由 run-gate-v2 第 1 步自动执行；手动跑：
+
+```bash
+python3 tools/gate/qeval_runner.py --key-file /dev/null --out-dir <runs目录> \
+  run <label> --url "$TP4F_API_URL/v1/chat/completions" --concurrency 1
+```
+
+- **坑**：`--url` 必须带 `/v1/chat/completions` 端点路径（缺端点会被 preflight 判 TRANSPORT 拒绝出分）；`--key-file`/`--key-var` 是**顶层**参数，放在 `run` 子命令之后会 `unrecognized arguments` 退出 2。401/403 判 AUTH 拒绝出分——**量具不得在鉴权失败时沉默地打印全 FAIL 数字**。
+
+### 60.2.2 golden v1.1（300）与 canary（50）
+
+- **是什么**：源集群自建金集（[`evals/golden/golden-v1.1.jsonl`](../evals/golden/golden-v1.1.jsonl)，public 200 / private 100）+ 50 条金丝雀快筛（[`evals/golden/canary.jsonl`](../evals/golden/canary.jsonl)）。来源与许可见 [`evals/PROVENANCE.md`](../evals/PROVENANCE.md)。
+- **判定**：golden ≥ `quality_gates.golden_v11.full_gate_min`（290）/300；canary ≥ `quality_gates.golden_v11.canary_min`（48）/50。
+- **参考读数**：短验 294/300；完整 P1 窗 292/300、canary 49/50。290–296 区间内波动集中在 json 长度 / no-number 脆弱族（其中 `json_count`、`json_escape` 官方基线同样失败）。
+- **工具**：`tools/gate/golden/run_golden.py`（跑题）+ `tools/gate/golden/score_golden.py`（rubric 判分）。
+
+### 60.2.3 eqgate：为什么从 v1 逐字门走到 v2 语义门
+
+**v1（逐字门，`tools/gate/eqgate.py` + `tools/gate/golden-kernel-crossboot-18.json`）**：非思考 / temp=0 / top_k=1 / 固定 seed 的高置信 prompt，capture 时 N 次自对照逐字一致者入黄金集，verify 与黄金集逐字比对（全文 + completion_tokens）。判定记 `quality_gates.eqgate_v1.gate`（18/18 逐字，json_sq10 围栏偏差已登记为例外）。
+
+**跨靴不可复现的实证**（源集群复盘工单）：同一冻结基座 6 双靴里 5 题出现**表现层翻面**——`st_hex32` 补零（`0 1 2` vs `00 01 02`）、`code_rev_sig` 行尾分号、`st_colors` 大小写（`Red, Orange` vs `Red, orange`）、`st_pow2` 起点歧义、`json_sq10` 是否带 JSON 代码围栏（三反引号 json 标记）；同一靴内 5 次连跑全部逐字稳定；**官方云 API 同题也翻**（`st_pow2` 5 次内 2 变体、`st_colors` 3 变体）。结论：**逐字相等不是该模型跨靴的物理量**，v1 逐字 18/18 门测的是表现层自由度，不是质量。
+
+**v2（语义门，`tools/gate/eqgate_v2.py`）**：同样的 20 条 prompt，比较语义而非字节：
+
+| 题族 | 归一化 | 仍全验 |
+|---|---|---|
+| 列表题 | 按请求分隔符解析：词 casefold、整数、hex/binary 按值、字母 | 值与顺序 |
+| JSON 题 | 剥离可选 JSON 代码围栏（三反引号 json 标记）后 `json.loads` | 对象结构 |
+| 代码签名 | 空白归一化、忽略行尾分号 | 签名内容 |
+| 其余 | 逐字 | — |
+
+- **复现性反而加严**：capture 要求 20/20 题在 N=3 次内语义稳定（`quality_gates.eqgate_v2.capture_required`）；verify 连续跑 3 次、3/3 全过才 PASS（`quality_gates.eqgate_v2.verify_required`）。
+- **状态**：已由用户 2026-11-06 接受为晋升判据（`quality_gates.eqgate_v2.status`）。源集群实测：capture 20/20，三双靴 × 3 次 verify = 9/9（180 项次全语义一致）。
+- **本仓用法**：
+
+```bash
+# capture：新基座 / 提示词变更后必须重新 capture，不得复用旧 golden
+python3 tools/gate/eqgate_v2.py capture <label> --endpoint "$TP4F_API_URL"
+# verify：连续 3 次全部 20 项语义一致才 PASS
+python3 tools/gate/eqgate_v2.py verify <label> --golden "$TP4F_GOLDEN_DIR/golden-eqgate-v2-<label>.json" --verify-runs 3
+```
+
+- **纪律**：capture 出现语义不稳定项 → 先修提示词再重 capture，**不允许把语义不稳定项登记为 golden**；`st_pow2` 提示词已消歧（"from 2^0 through 2^12 inclusive"），改动任何 prompt 都要走新 label。
+
+### 60.2.4 needle 600k（长上下文 + tokenizer 指纹）
+
+- **是什么**：600,000 目标 token 的含针检索（R1 形，针埋深度 0.5，含 8 位十六进制魔码，random filler 防 Engram 行缓存假命中）。工具 `tools/gate/needle_local.py`。
+- **判定**：`quality_gates.needle_600k.gate` = 双方 PASS **且** `prompt_tokens` 严格相等；期望值 `quality_gates.needle_600k.expected_prompt_tokens` = 394,714。
+- **为什么钉 token 数**：prompt_tokens 是 **tokenizer 一致性指纹**——同 prompt 两边 token 数相等 ≈ tokenizer/模板逐位一致。这也是排障信号（见 docs/70）。
+- **用法**（由 run-gate-v2 第 4 步执行；必须关思维链、钉死 seed）：
+
+```bash
+python3 tools/gate/needle_local.py --base "$TP4F_API_URL" --model deepseek-v4.1-flash \
+  --form r1 --sizes 600000 --depth 0.5 --seed needle-20261030 \
+  --json-out <runs目录>/needle600k-<label>.json
+```
+
+- **参考读数**：官方云与本地均 PASS、均 394,714（2026-10-30 首建至今未变）。
+
+### 60.2.5 GSM8K（配对主跑 + 重复臂）
+
+- **是什么**：GSM8K test 集 500 题，8-shot CoT、temp 0.6、max_tokens 1024、并发 1；marker（`####` 答案标记）与 content（文末数字）双口径。工具 `tools/gate/gsm8k_runner.py`。
+- **判定**：`quality_gates.gsm8k.method` = 逐题配对 McNemar 精确检验（对官方基线）+ 强制同版本重复臂作当次零分布自检。**注意**：500 题对 δ=2pp 非劣判定的功效不足（见 60.3），结论是"无显著差异"而非严格等价证明。
+- **参考读数**：官方 marker 0.962 / content 0.944（`quality_gates.gsm8k.official_baseline`）；本地完整 P1 marker 479 vs 官方 481，McNemar p=0.82，重复臂 p=0.56。
+- **数据**：`$TP4F_GSM8K_DATA`（site.env 必填；获取方式见 [`evals/PROVENANCE.md`](../evals/PROVENANCE.md)，数据不入库）。
+
+### 60.2.6 本仓工具用法：run-gate-v2.sh 五步
+
+[`tools/gate/run-gate-v2.sh`](../tools/gate/run-gate-v2.sh) 串联全部门（退出码契约 0/1/2/3 为不可变区，见 AGENTS.md 铁律 3）：
+
+```bash
+source tools/lib/site.sh          # 加载站点配置；占位符未替换会 fail-closed
+bash tools/gate/run-gate-v2.sh <label>          # label 须全新；产物落 $TP4F_RUNS_DIR/gate/<label>/
+# 或指定黄金集：
+bash tools/gate/run-gate-v2.sh <label> --golden "$TP4F_GOLDEN_DIR/golden-crossboot.json"
+```
+
+| 步 | 内容 | 工具 |
+|---|---|---|
+| 前置 | 并发测量进程守卫（pgrep 命中即退出 3）→ 黄金集离线校验（无效即退出 2，不发请求）→ health 必须 HTTP 200 且 `status=ok` | pgrep + `tools/gate/eqgate.py validate` + curl |
+| 1/5 | qeval 75 | `tools/gate/qeval_runner.py` |
+| 2/5 | GSM8K 主跑 n500（8-shot / temp0.6 / mt1024 / c1） | `tools/gate/gsm8k_runner.py` |
+| 3/5 | GSM8K 重复臂（同配置第二遍，零分布） | 同上 |
+| 4/5 | needle 600k（R1 形，关思维链，钉 seed） | `tools/gate/needle_local.py` |
+| 5/5 | eqgate v1 逐字黄金门 verify | `tools/gate/eqgate.py verify` |
+| 收尾 | 对齐判定（配对 McNemar + 重复臂零分布） | `tools/gate/align.py` |
+
+- 黄金集缺省取 `$TP4F_GOLDEN_DIR/golden-crossboot.json`（capture 产物）；仓库自带的 `tools/gate/golden-kernel-crossboot-18.json` 是源集群 capture 的参考件。旧数据有 `ct=null` 或缺 finish 的**必须另窗重新 capture，不得补造**（脚本内注释原文纪律）。
+- 全部执行硬门与 align 都必须 rc=0 才判 ALIGNED；任一子门 2 → INPUT_INVALID，任一子门 3 → UNSTABLE。
+
+### 60.2.7 官方基线三件套与刷新规则
+
+- **是什么**：`tools/gate/baseline/` 下三个**冻结的官方云 API 实测结果**：
+  - `qeval-official.json`（71/75，失败集 4 题与本地同分同失败）
+  - `gsm8k-official.raw.jsonl`（500 题逐题，marker 0.962 / content 0.944）
+  - `needle600k-official.json`（PASS，prompt_tokens 394,714）
+- **来源**：2026-10-30 对 `api.deepseek.com` 模型 `deepseek-flash`（自报 context 1,048,576）的实测冻结。这是对官方 API 的**测量产物**（非官方内容再分发），许可见 docs/90 §A。
+- **凭据纪律**：官方 API key 一律从站点凭据**文件**读取——不打印、不落盘日志、**不进 argv**。
+- **刷新规则**（三条件任一即刷新）：
+  1. 官方侧模型换代（`/models` 的 id 或 context_window 变了）；
+  2. 题集或量具口径变更；
+  3. 距上次刷新超过约一个季度。
+- 刷新方式：用官方侧量具（与本地量具的三处适配——thinking 参数形态、needle 鉴权头——见源工单 20261030-official-api）重跑一遍覆盖 `tools/gate/baseline/`，并在工单文档追加刷新记录行（首建：2026-10-30）。**本仓只附带基线结果，不附带官方侧量具副本。**
+
+---
+
+## 60.3 对齐判定：align.py v2（配对 McNemar）
+
+[`tools/gate/align.py`](../tools/gate/align.py) 拿一次本地测量与 `tools/gate/baseline/` 逐题比对，输出判定与退出码。
+
+**v2 判据**（脚本内 `THRESH` 为可执行真值）：
+
+| 门 | 判据 | 出处 |
+|---|---|---|
+| GSM8K 主判 | 逐题配对 McNemar（精确二项双侧），p ≥ `gsm8k_p_alpha`（0.05） | 脚本 `THRESH["gsm8k_p_alpha"]` |
+| GSM8K 辅判 | 逐题一致率 ≥ `gsm8k_min_agree`（0.930）——防"整体漂移但两侧恰好对称"的病态解 | `THRESH["gsm8k_min_agree"]` |
+| GSM8K 重复臂 | 主跑 vs 重复臂的配对 p 必须 ≥ 0.05，否则当天测量系统不稳定 → **UNSTABLE**（退出 3） | 同上 |
+| qeval | 一致率 ≥ 0.933 且 \|Δpass\| ≤ 2 | `quality_gates.qeval.*` |
+| needle | 双方 PASS + prompt_tokens 相等 + seed/form/magic 一致 | `quality_gates.needle_600k.gate` |
+
+**为什么废弃 v1 的「marker 总数差 |Δ|≤3」**（失效证据，写进 align.py 头注释）：
+
+- 同一版本两次跑：474/480（Δ−7 判 FAIL / Δ−1 判 PASS）；另一版本隔一天 486/476（一次 ALIGNED 一次 NOT-ALIGNED）。
+- 「|Δ|≤3」是 **0.6σ 门限，误杀率 >50%**——它测的是抽样运气，不是质量。这是 GSM8K 判定失准的根因（详见 docs/70）。
+- **统计语义要诚实**：McNemar p≥0.05 只说明"与官方基线无显著差异"，**`p≥0.05 ≠ 等价`**。严格非劣需要 TOST 预注册 δ=2pp，且在 discordant≈8% 时需要 n≈1570/臂——500 题功效不足（`quality_gates.gsm8k.method` 括号注明"500 题已知功效不足"）。当前判定链的定位：v2 McNemar 修掉的是 v1 的**误杀**（假 NOT-ALIGNED），不是严格非劣证明。小样本（如 n=200 筛测）噪声带实测能覆盖 −2.5pp（源集群 W1b：主测 marker −2.5pp 触发 screen fail，同配置重复臂 −1.0pp PASS——样本波动不是模型回退）。
+
+退出码：0=ALIGNED、1=NOT-ALIGNED、2=INPUT_INVALID（基线/答卷结构不符）、3=UNSTABLE（重复臂自检失败）。
+
+---
+
+## 60.4 性能门
+
+### 60.4.1 decode 冻结矩阵（主力量具）
+
+[`tools/perf/matrix_client.py`](../tools/perf/matrix_client.py)：c1–c16 × {prose, code} 突发 decode + prefill 阶梯，一次突发同时抓 `/metrics` 前后差值。
+
+- **口径（不得改，与 sd_bench 合同一致）**：DE `agg = Σ(completion−1) / (max(t_last) − min(t_first))`，每档取 runs 次中位；PR `tok/s = usage.prompt_tokens / (t_first − t_req)`，每档 fresh salt。计时走 **readline 逐行**（SSE 首帧语义，见 60.5）。
+- **前提**：`TP4F_SD_BENCH` 必须指向 `sd_bench_v019.py`（DE/PR 提示词与口径基准；**缺失即拒绝启动**，获取见 docs/90 §C1）。
+- **源集群冻结协议**：code/prose × c1–c4 × 思考/非思考 × 3 rep = **48 观测 / 152 请求，cap 400，seed 20261102**；靴龄 ≥480s 才开测。
+
+```bash
+source tools/lib/site.sh
+export TP4F_SD_BENCH=/abs/path/sd_bench_v019.py     # 缺失即 SystemExit
+python3 tools/perf/matrix_client.py --label <label> --url "$TP4F_API_URL" \
+  --runs 3 --conc 1,2,4 --kinds prose,code --pr 8192,32768,65536 --pr-runs 2
+python3 tools/perf/matrix_client.py --label <label>-th --url "$TP4F_API_URL" --think ...   # 思考格另跑
+```
+
+- 输出 `$TP4F_RUNS_DIR/<label>/matrix.json`（每格 median/min/max + 投机计数器差值）。label 目录必须全新（已存在会 `FileExistsError`，这是防覆盖设计，不是故障）。
+- **内建守卫**：突发前 `flare_active_requests ≠ 0` → BUSY；突发后 admissions ≠ 并发数 → **CONTAMINATED**（有别的请求混入测量窗，读数作废——源集群真实抓到过浸泡探针混入，见 60.8）。
+- **判定锚**（键名）：`perf_gates.decode_c1_tok_s`（code 127.89 / prose 76.99）、`perf_gates.decode_c2_c4`（prose [109.02, 158.26]、code [164.48, 229.80]）、`perf_gates.c1_geo`（86.5，c1 四格几何平均）、`perf_gates.prefill_tok_s`（8K/32K/64K/128K = 4679.4/4666.7/4629.7/4394.3）。
+
+### 60.4.2 c8 持续解码（厂商 README 口径）⚠️
+
+- **口径**：厂商工具 `llm_decode_bench --skip-prefill --duration 30 --max-tokens 8192`，报告 C=8 聚合 tok/s。
+- **源集群对照读数**：8K ctx 210.0 / 32K 218.0 / 128K 214.5（README 区间 216–223）。
+- **本仓状态**：该工具**未收录**（docs/90 §C1 待获取）；上表数字来自源集群 HF-官方部署对比窗（2026-11-06），仅作你站复测时的对照带。注意该工具服务端 prefill 校验不识别 Flare 指标名，读数均为客户端 `usage.prompt_tokens / TTFT` 口径。
+- 短请求混合口径（8×256 之类，含 TTFT）**不是** c8 口径，不要混排。
+
+### 60.4.3 pr64k 冷前缀（cached_tokens 纪律）
+
+判定键 `perf_gates.pr64k_rule`：
+
+- 首请求 `cached_tokens == 0`（容忍 1 = BOS）且 `counter_usage_delta_tokens == 0`（服务端计数器确认零前缀命中）；
+- 冷样本 **≥3 次取中位**；
+- **必须先做 first-64K 预热**再测各档冷样本（first-request 64K 冷首请求单独记一格）。
+
+**教训**（源集群实测）：无预热协议曾制造 prefill **假差异 6–21%**——HF 官方腿跑了 first-64K 预热、候选旧基线没跑，"官方 prefill 高 6–21%"的结论作废，同协议补跑后两腿持平（差 0.7–1.2%）。复刻集群对比任何两条腿，先核对预热协议逐字一致。
+
+### 60.4.4 TTFT（多消息 8K 探针）
+
+- **口径**：system ~30k 字符 + assistant 短应答 + user 短尾的多消息结构，每个 rep 换 nonce 防前缀缓存命中，流式测首帧延迟。
+- **源集群参考**：S0 候选 1.628 s、HF 官方部署 1.761 s（8K 多消息）。探针脚本本仓未收录（源工单 20261104-upstream-baseline），口径如上，自建时保持同形。
+
+### 60.4.5 接受率探针（机理变量，不是门）
+
+接受率 `accepted/offered`（来自 `flare_speculative_accepted_drafts_total / flare_speculative_offered_drafts_total` 计数器差值）是 decode 吞吐的**直接机理变量**：matrix_client 每行还记录 `tokens_per_round`、`gpu_ms_per_round`、`gpu_share`，用于把吞吐变化拆成"每步接受多少"与"每步花多久"。
+
+- S0 参考带（源集群 2026-11-05 基线标定）：code c1 非思考 0.959 / 思考 0.373；prose c1 非思考 0.437 / 思考 0.352；c4 非思考 code 0.858 / prose 0.553。
+- 用法：单格吞吐变化先看接受率有没有漂移——接受长度变了就不是"引擎变快/变慢"，归因要在 draft/验证层做（防误判，见 docs/70 性能类）。
+
+---
+
+## 60.5 量具纪律清单（五条，违一条判读作废）
+
+1. **同时段配对**：热漂移靴间 ±5%、单格 ±9%（`perf_gates.bench_protocol.pairing`）；跨窗不判回退/收益。历史极端：同格连跑三次极差可达 **52%**——绝对值跨时段比较没有意义。
+2. **≥3 次取中位 + 记录极差**（`perf_gates.bench_protocol.runs_per_cell`）：单次读数不可判；极差必须落在记录带内，超出先查污染。
+3. **readline 逐行计时**（`perf_gates.bench_protocol.timing`）：SSE 计时必须逐行 readline；`iter_lines` 大块读取会延迟首帧——两种读法**互不可比**，跨量具对读前先核读取方式。
+4. **量具独占窗**（`perf_gates.bench_protocol.exclusive_window`）：停 autoheal、**停 soak-logger**（60.8 的 CONTAMINATED 事故）、唯一测量进程（run-gate 有 pgrep 守卫，matrix_client 有 admissions 守卫）；开测前温度 <55°C。
+5. **prefill 语料口径必须声明**：repeated filler 把 prefill 抬 **1.36–1.45×**（8K 1.45× / 32K 1.36×，同靴同窗实测）；档案值 5,129 tok/s 是 repeated 口径，真实文本口径 3,789。**所有 prefill 数字必须标注语料口径**，跨口径对读一律无效（matrix_client 的 PR 档用 random-filler + fresh salt，又是第三种口径——三者互不可比）。
+
+---
+
+## 60.6 采样契约（必读专节）
+
+**这条契约决定你怎么发请求、怎么理解"temp 无效"。判据：全部实测 + 源码定位。**
+
+- **机制**：`sampling_defaults` 在**导出时烘焙进 `model.safetensors`**（包元数据一线）。现役基座包（与 HF 官方 gb10 包逐项一致）只声明 `repetition_penalty [1.0, 1.1]` 一个 range；运行时对包契约**未声明 range 的采样参数，把客户端值静默 clamp 到 `[默认, 默认]`**——即 temperature→1.0、top_p→1.0、top_k→−1、min_p→0 全部无效；`seed` 无 range 概念、**原样生效**，包默认 seed=0 ⇒ **不带 seed 的重复请求逐字相同**（仅 repetition_penalty 可在 1.0–1.1 内调）。
+- **上游定性**：这是**上游有意设计**（"Clamp request distribution parameters to those ranges; an absent range fixes the parameter at its declared default. Seed remains request-controlled."；#208 已随 main `972e28e4` 进入本部署基座包源），不是本集群缺陷；与官方云 API 的差异是两套服务栈的产品选择。
+- **包代际注意（防旧账误导）**：**更早一代包**（`top_p [0.95,1.0]` range 尚在、#208 未入）里，客户端显式 `top_p<1` 会触发投机校验失败 → HTTP 500 `INVALID_SPECULATION`。现役基座包（#208 已入）**不再报 500**：top_p=0.5/0.9 实测 HTTP 200、输出与 top_p=1.0 同 seed 逐 token 恒等（被静默 clamp）。**诊断 500 INVALID_SPECULATION 时先核包代际**；若复刻链仍在旧包一代遇到此错，让客户端去掉 top_p 或传 1。
+- **官方云相反**：每次随机（固定 seed 也不保证确定）、temperature 请求生效。
+- **客户端要多样性：自备随机 seed**。这是唯一的多样性旋钮。
+- **对历史口径的影响**：此前一切"temp 0 / temp 0.6"评测在本部署上实际都运行在 **T=1.0 + 固定 seed 0**（单靴内确定）——判据本身仍成立（官方对照时官方侧亦守其自身契约），但表述应更正为「默认采样契约（T=1 固定 seed）」；eqgate 跨靴翻面的机制解释（近均匀 token 随图/缓存路径漂移）与此相容。下文 60.2/60.4 各工具命令里的 temperature/top_p 参数按此理解：它们是**请求形态**（与服务端契约的交互面），不是实际生效的采样参数。
+- **证据**：源工单 20261105-sampling-contract/CLOSEOUT.md（`flare inspect` 实测包契约 + 500 错误定位）、20261106-flare-ds-quality-perf-plan/reports/TOPP-PROBE-RECEIPT.md（两轮共 1,080 请求探针：top_p 0.5/0.9 与 1.0 同 seed 逐 token 恒等 40/40、20/20；temp 0.2 与 1.0 logprobs 逐位相同；同 seed 跨时间间隔逐字相同）。
+
+---
+
+## 60.7 成果基线表（源集群定版数字）
+
+> **取数时间 2026-11-06/07，冻结基座**（`config/recipe.env`：runtime `e2ee0ea4…` + 包 `gb10-tp4-202611051842` tier B）。
+> **⚠️ 用法**：这是源集群在其设备、其窗口的实测，**不是你站的承诺值**。复刻集群以同工具同口径的**自身首测建基线**；下表只用作"数量级/合理性对照带"（偏差 >±10% 先查协议再查环境）。
+
+### 质量
+
+| 门 | 源集群定版 | 阈值键 |
+|---|---|---|
+| golden v1.1 | 294/300（短验）；292/300（完整 P1 窗） | `quality_gates.golden_v11.full_gate_min`（290） |
+| canary | 49/50 | `quality_gates.golden_v11.canary_min`（48） |
+| qeval | 71/75（短验，同官方分）；72/75（P1 窗，一致率 98.7%） | `quality_gates.qeval.*` |
+| eqgate v1（逐字 18） | 17/18（json_sq10 围栏例外）；P1 窗 16/18（st_pow2/st_colors） | `quality_gates.eqgate_v1.gate`（已知跨靴不可复现） |
+| eqgate v2（语义 20） | capture 20/20；verify 3 靴 × 3 = **9/9** | `quality_gates.eqgate_v2.*` |
+| needle 600k | PASS，prompt_tokens 394,714（与官方逐 token 相等） | `quality_gates.needle_600k.*` |
+| GSM8K | marker 479 vs 官方 481，McNemar p=0.82；重复臂 p=0.56 | `quality_gates.gsm8k.*` |
+| **P1-v2** | **PASS**（gate 全子门 rc=0 + eqgate v2 PASS；2026-11-06） | `quality_gates.p1_v2.*` |
+
+### 性能
+
+| 项 | 源集群定版 | 阈值键 |
+|---|---|---|
+| prefill 8K/32K/64K/128K（first-64K 预热后冷样本，中位） | 4679.4 / 4666.7 / 4629.7 / 4394.3 tok/s | `perf_gates.prefill_tok_s` |
+| prefill S0 终值（W11 窗，fresh salt 冷前缀） | 8K 4659.9 / 32K 5014.9 / 64K 5078.5 / 128K 4932.9 | 同上（两窗差异见下方注） |
+| decode c1（非思考） | code 127.89 / prose 76.99 tok/s | `perf_gates.decode_c1_tok_s` |
+| decode c2–c4（非思考，区间端点） | prose 109.02→158.26；code 164.48→229.80 | `perf_gates.decode_c2_c4` |
+| C1 四格几何平均 | **86.5** tok/s（W11 窗 5 次中位；与同窗稳态靴 86.78/86.84 差 −0.3%） | `perf_gates.c1_geo` |
+| W11 decode 全矩阵（非思考/思考，5 次中位） | prose c1 74.86/68.20；code c1 125.91/86.98；c2 见收据；c4 prose 152.13/140.20、code 232.64/168.30 | 对照 `perf_gates.decode_c2_c4` |
+| c8 持续解码（README 厂商工具） | 8K 210.0 / 32K 218.0 / 128K 214.5（README 区间 216–223） | （无键；仅对照） |
+| pr64k 冷 PR | cached==0（容忍 1=BOS）+ counter==0，≥3 次中位 | `perf_gates.pr64k_rule` |
+| TTFT 多消息 8K | 1.628 s | （无键；仅对照） |
+| KV 池 | rank0 21,816,192 / peers ~21,029,760 tokens（64KiB 平台，node1 头节点内存限制 rank0） | `config/recipe.env` KV 注释 |
+
+> **两窗 prefill 差异注**：`perf_gates.prefill_tok_s`（4679/4667/4630/4394，2026-11-06 白窗，first-64K 预热协议）与 W11 终值（4660/5015/5079/4933，同日夜窗，fresh-salt 协议）在 32K/64K/128K 档相差 +7.5%~+12.3%。源集群 W11 收据自己标注"归因未做、只记录、不据此宣称调优收益"。**复刻集群不要把这两组数字混在一个基线里用**；选一个协议（建议 first-64K 预热 + 冷样本 ≥3 中位，与 `perf_gates` 锚值同源）从头到尾用到底。
+
+---
+
+## 60.8 浸泡 soak
+
+- **工具**：[`tools/observe/soak_logger.sh`](../tools/observe/soak_logger.sh)（只读监测，不改服务）：
+
+```bash
+bash tools/observe/soak_logger.sh <label>     # 建议用 systemd --user 单元托管（Restart=on-failure + linger）
+# 停止：touch "$TP4F_RUNS_DIR/soak/<label>/STOP"    # 脚本见到 STOP 文件即退
+```
+
+- **采样**：每 60s 写 `soak.csv`（health/active/KV/uptime/group）；每 5 分钟一次 8-token 非思考探针 + orbit 秩状态检查写 `probe.jsonl`；`owner.txt` 记 pid 与起止。
+- **判定带**（源集群预注册）：KV 与起泡值比较，±10% 内视为稳定；health 每 60s 必须 200；探针 HTTP 200 且 content 非空；orbit 不得出现 "exited with status"；autoheal crontab 活跃行保持 0。
+- **作废条件**：**任何服务重启/配置变更 → 本次浸泡作废，重新计时**（浸泡测的是"这一靴连续无事故时长"）；health 连续 3 次非 200 / 探针连续 2 次失败 / rank exit、device error、NaN 迹象 → 停止浸泡保留日志转诊断。
+- **STOP 文件纪律（重要教训）**：logger 的 5 分钟探针就是一台"隐形并发客户端"。源集群 W10 窗实测事故：旧浸泡 logger 未停，探针恰好落入 c4 测量窗 → matrix 报 `CONTAMINATED admissions=5 want 4`。**实验窗/量具窗开窗第一步：显式停 soak-logger**；测完再按需重启并重新计时（重启即作废上一段）。
+- **产物**：`$TP4F_RUNS_DIR/soak/<label>/{soak.csv, probe.jsonl, owner.txt}`；STOP 停止后在 `owner.txt` 追加 stop 行与 tick 数。

@@ -1,0 +1,74 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v1.0.0-rc",
+  "releasedAt": "2026-11-07T13:50:00+08:00",
+  "status": "RC",
+  "tier": "B",
+  "baseFrozenAt": "2026-11-06T14:45:00+08:00",
+  "lineage": {
+    "upstreamMain": "972e28e44781d8d0c84d70ae434db92c36076a43",
+    "patches": [
+      { "file": "patches/host64-only.patch", "role": "64KiB 宿主页归属修复（runtime_package/host.rs）" },
+      { "file": "patches/export-econ/124.patch", "role": "导出提速（站点例外，上游未合并）" },
+      { "file": "patches/export-econ/125.patch", "role": "同上" },
+      { "file": "patches/export-econ/157.patch", "role": "同上" },
+      { "file": "patches/export-econ/209.patch", "role": "NVIDIA open PR" }
+    ],
+    "effectiveSourceCommit": "b422c57f38d1f38ee6e14a4de1530bdb41caed9a",
+    "exportSourceCommit": "e96d9233",
+    "note": "b422c57f = upstream 972e28e4 + host64 (254d0271/c54cc440) + 站点 CX7 准入补丁；tier B：包 051842 由 e96d9233 导出、runtime e2ee0ea4 混合源码不重导出"
+  },
+  "artifacts": {
+    "runtimeSHA256": "e2ee0ea4b1c84c259e0458948df4c82eda8fb8fc12a352441ca0722b7f086102",
+    "heliopauseSHA256": "24df6e5265b31a084514d6d82060de3ce02feb23073764e7a6cf219c81d767fc",
+    "bootSHA256": "5b2b577eff429e90f96f647a5d5e63792a5851c82aaab4e51e8afbf1f15b18ca",
+    "package": "gb10-tp4-202611051842",
+    "packagePrimarySHA256": "3150e0f7159d29a360ab6b74e4da0607e0c05e6a9dad54d35aa31ab4fcc7630a",
+    "exportFlags": "--ranks 4 --roce-ring --gpus 0 --max-concurrency 32 --image-concurrency 4 --prefill-chunk-size 8192 --mtp-draft-tokens 5 --expert-scale-compression native --prompt-logprobs --markov-head-quantization fp8 --vocabulary-parallel-sampling",
+    "port": 8100,
+    "servedModelName": "deepseek-v4.1-flash",
+    "kvTokensRank0": 21816192,
+    "kvTokensRank0Note": "2026-11-06 15:01 四机重启后 rank0 实测（首启冻结时为 17,869,440，受头节点内存限制）"
+  },
+  "quality": {
+    "source": "短验=ops/changes/20261106-upstream-rebase-2/CLOSEOUT.md §5；P1=ops/changes/20261106-flare-ds-quality-perf-plan/reports/",
+    "goldenV11": "294/300",
+    "qeval": "71/75 (code_word_wrap, code_interval_intersect, json_escape, math_m9)",
+    "eqgate": "17/18 (json_sq10 围栏偏差已登记；st_colors passed)",
+    "needle600k": "PASS, prompt_tokens 394714 (与官方云逐 token 相等)",
+    "gsm8k": "本 runtime 未重跑；P1full p=0.8238 (479 vs 481)",
+    "p1V2": "PASS — gate 子门 rc=0 + eqgate v2 capture 20/20 + 3 靴 verify 9/9（2026-11-06 所有者接受 eqgate v2 语义门为晋升判据；label p1full-20261106T2145）",
+    "caveats": "短验≠完整 P1；逐字门 NOT-ALIGNED 保留为历史记录；此 rc 收据不构成 ALIGNED/promotion 声明，正式 v1.0.0 待 soak 达标+所有者 promotion 批准"
+  },
+  "perf": {
+    "source": "ops/STATE.json performanceStatus（asOf 2026-11-07T01:05+08:00）；W11-PERF-RECEIPT S0 终值",
+    "prefill_tok_s": { "8k": 4679.4, "32k": 4666.7, "64k": 4629.7, "128k": 4394.3 },
+    "decode_c1_tok_s": { "code": 127.89, "prose": 76.99 },
+    "decode_c2_c4": { "prose": [109.02, 158.26], "code": [164.48, 229.80] },
+    "c1Geo": 86.5,
+    "note": "复刻集群以自身首测建基线；本表为源集群参考值"
+  },
+  "environment": {
+    "kernel": "7.0.0-1019-nvidia-64k (pageSize 65536, kho=off)",
+    "driver": "580.178.04",
+    "cx7Firmware": "28.50.1002",
+    "bios": "0ACUM028",
+    "gpuClock": "-lgc 300,2500",
+    "uvLock": "PENDING — 待源集群 node1 生成后入库（docs/90 §C1）",
+    "flashinferPin": "03de0b66",
+    "torch": "2.14.1+cu130"
+  },
+  "promotion": {
+    "authorizedBy": "owner (rc 定版授权 2026-11-07)",
+    "evidence": [
+      "releases/2026-11-06-base-e2ee0ea4/evidence/quality-short-validation.json",
+      "releases/2026-11-06-base-e2ee0ea4/evidence/perf-baseline.json"
+    ],
+    "upstreamEvidence": [
+      "ops/changes/20261106-freeze-base/BASE-FREEZE-e2ee0ea4.json（源集群，非本仓）",
+      "ops/changes/20261106-freeze-base/CLOSEOUT.md（源集群，非本仓）"
+    ],
+    "tag": "v1.0.0-rc",
+    "changelogEntry": "v1.0.0-rc 首版：基座冻结配方 + 量具 + 十章手册"
+  }
+}

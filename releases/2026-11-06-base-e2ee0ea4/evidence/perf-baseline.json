@@ -1,0 +1,20 @@
+{
+  "schema": "dgx-tp4-evidence-v1",
+  "gate": "perf-baseline",
+  "capturedAt": "2026-11-06/07",
+  "runtime": "e2ee0ea4b1c84c259e0458948df4c82eda8fb8fc12a352441ca0722b7f086102",
+  "prefill_tok_s": { "8k": 4679.4, "32k": 4666.7, "64k": 4629.7, "128k": 4394.3 },
+  "decode_tok_s": {
+    "c1": { "code": 127.89, "prose": 76.99 },
+    "c2": { "code": 164.48, "prose": 109.02 },
+    "c4": { "code": 229.80, "prose": 158.26 }
+  },
+  "c1Geo": 86.5,
+  "protocol": {
+    "matrix": "code/prose × thinking/非thinking × c1–c4，48 观测 152 请求，cap400，seed 20261102",
+    "c8ReadmeTool": "llm_decode_bench --skip-prefill --duration 30 --max-tokens 8192 → 210.0/218.0/214.5",
+    "pr64k": "cached_tokens==0（容忍 1=BOS）+ counter_usage_delta_tokens==0，≥3 次中位",
+    "knownGap": "128K prefill 较官方 README 数字低 ~10%（源集群已归档不追）"
+  },
+  "source": "ops/STATE.json performanceStatus + W11-PERF-RECEIPT（源集群）"
+}

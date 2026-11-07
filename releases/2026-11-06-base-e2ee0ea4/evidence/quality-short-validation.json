@@ -1,0 +1,23 @@
+{
+  "schema": "dgx-tp4-evidence-v1",
+  "gate": "quality-short-validation",
+  "capturedAt": "2026-11-06",
+  "runtime": "e2ee0ea4b1c84c259e0458948df4c82eda8fb8fc12a352441ca0722b7f086102",
+  "package": "gb10-tp4-202611051842",
+  "goldenV11": { "score": "294/300", "gate": ">=290/300" },
+  "qeval": {
+    "score": "71/75",
+    "failedTasks": ["code_word_wrap", "code_interval_intersect", "json_escape", "math_m9"],
+    "officialBaseline": "71/75 同失败集（tools/gate/baseline/qeval-official.json）"
+  },
+  "eqgateV1": { "score": "17/18", "exception": "json_sq10 围栏偏差（黄金集夹具偏差，官方云亦返回裸数组，已登记非静默改门）" },
+  "needle600k": { "verdict": "PASS", "promptTokens": 394714, "officialPromptTokens": 394714 },
+  "p1V2": {
+    "label": "p1full-20261106T2145",
+    "eqgateV2Capture": "20/20",
+    "eqgateV2Verify": "9/9 (3 靴 × 3 次)",
+    "verdict": "PASS",
+    "decisionBy": "所有者 2026-11-06 23:24 接受 eqgate v2 语义门为晋升判据"
+  },
+  "source": "ops/changes/20261106-upstream-rebase-2/CLOSEOUT.md §5（源集群工单）"
+}
