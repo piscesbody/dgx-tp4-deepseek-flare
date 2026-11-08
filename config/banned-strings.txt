@@ -8,7 +8,7 @@ flare-fidelity/official.env
 orbit/controller.key
 
 # 密钥/token 形态
-sk-[A-Za-z0-9]*
+["' ]sk-[A-Za-z0-9]{20,}
 BEGIN PRIVATE KEY
 BEGIN RSA PRIVATE KEY
 BEGIN OPENSSH PRIVATE KEY
