@@ -1,0 +1,33 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v1.1.0",
+  "releasedAt": "2026-11-08T11:00:00+08:00",
+  "status": "FROZEN",
+  "tier": "A",
+  "supersedes": "v1.0.0",
+  "feature": "prefix-cache-disk 多机纯磁盘前缀缓存（argv 变更，次版本号）",
+  "lineage": {
+    "upstreamMain": "972e28e44781d8d0c84d70ae434db92c36076a43",
+    "effectiveSourceCommit": "b422c57f38d1f38ee6e14a4de1530bdb41caed9a",
+    "runtimeSHA256": "e2ee0ea4b1c84c259e0458948df4c82eda8fb8fc12a352441ca0722b7f086102",
+    "package": "gb10-tp4-202611051842"
+  },
+  "argvDelta": {
+    "added": ["--prefix-cache-memory 0", "--prefix-cache-disk ~/.cache/flare/prefix-cache/main", "--prefix-cache-disk-limit 32GiB"],
+    "note": "在 S0 argv 后追加，其余不动；回滚=删三旗标原 argv 重启"
+  },
+  "featureReceipt": {
+    "headline": "600K 上下文重启后恢复 394,714 tokens / 墙钟 1s（冷跑同题约 86s）；社区同款部署实证 1,044,058 tokens / 2.98s；上限即包契约每请求 1,048,576 tokens",
+    "G1_correctness": "qeval 24/25（与 S0 同失败集）；needle 600K 双 PASS；长对话 10/10 health 200",
+    "G2_persist": "85 条 / 1.6GB 首日（limit 32GiB 用量 5%）；跨重启命中 394,714 tokens / 1s / fetch_failed=0；metrics：flare_host_cache_stored_total 增长、store_failed_total=0、hits_total≥1、reused_tokens 接近全上下文",
+    "G3_interference": "prefill 三档全持平；C1 四格几何 +3.55%（code-nt +11.6% 经三靴分解为基线侧靴间漂移，非本特性收益）",
+    "G4_stability": "KV 21,277,312 → 20,811,264（−1.8%，staging 常驻 ≈344MB/机）；出盘 ~570 MB/s/机；全窗零异常",
+    "ABProtocol": "六臂 A/B、各 ≥3 靴、480s 预热；干扰门判定线=无回退 >4%"
+  },
+  "statusNote": "S1 已获批准转正为生产配置；24h 浸泡（soak-20261108T1030）进行中，2026-11-09 10:52 达标后补正式声明——本收据如实标注，未满 24h",
+  "promotion": {
+    "authorizedBy": "owner（2026-11-08 特性转正批准）",
+    "evidence": ["releases/2026-11-08-s1-prefix-cache-disk/evidence/four-gates.json"],
+    "tag": "v1.1.0"
+  }
+}

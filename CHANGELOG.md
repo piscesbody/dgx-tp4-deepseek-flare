@@ -6,7 +6,20 @@
 
 （空）
 
-## v1.1.0 — 2026-11-08（本批次后半，见下方 prefix-cache-disk 条目）
+## v1.1.0 — 2026-11-08
+
+S1 新特性转正：**prefix-cache-disk 多机纯磁盘前缀缓存**（argv 变更）。在 S0 argv 后追加三旗标（`--prefix-cache-memory 0` / `--prefix-cache-disk <本地NVMe>` / `--prefix-cache-disk-limit 32GiB`），runtime/包身份不变。
+
+### Added
+- **特性**：KV 逐出的前缀 checkpoint 持久落盘本地 NVMe；服务重启后同会话首请求直接从盘恢复上下文。实测 600K 上下文恢复 394,714 tokens 仅 1 秒（冷跑约 86 秒）；社区同款实证 1,048,576-token 上限内 1,044,058 tokens / 2.98 秒
+- **四门微套件**（docs/60 §60.7.5）：G1 正确性（qeval 24/25 同失败集/needle 双 PASS/长对话 10/10）；G2 落盘与跨重启命中（stored_total 增长/store_failed=0/恢复 394,714 tokens 墙钟 1s）；G3 干扰（prefill 全持平；C1 +3.55% 中 code-nt +11.6% 为基线漂移非特性收益）；G4 稳定（零异常；KV −1.8% staging 代价登记）
+- boot 模板：三旗标 + G4 前提护栏（io_uring=0 检查、网络 FS 拒绝）；site.env 增 PREFIX_CACHE_DIR/PREFIX_CACHE_LIMIT 可选键
+- docs/50 §50.6.5：机制与约束（多机强制 memory 0/四机同参同路径/命名空间隔离/断电语义/容量算账 1.5–2×）
+- 收据 releases/2026-11-08-s1-prefix-cache-disk/（四门证据 four-gates.json）
+
+### 状态备注
+S1 已获批转正生产配置；24h 浸泡（soak-20261108T1030）进行中，2026-11-09 10:52 达标后补正式声明。
+
 
 ## v1.0.0 — 2026-11-08
 

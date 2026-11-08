@@ -9,6 +9,8 @@
 #   G1 runtime/包存在性 + SHA256 断言（比对 deploy/state.json 记录的【本集群自建】SHA）
 #   G2 MemAvailable ≥ 30 GiB 等待门（KV 公式前提；「停服后 15s 就起服」是 KV 散布根因）
 #   G3 orbit.toml 备份（持久启动会重写它——源集群实录坑）
+#   G4 prefix-cache-disk 前提检查（v1.1.0 生产配置）：io_uring 可用 + 路径在本地盘
+#       三旗标语义/容量选择见 docs/50 §prefix-cache-disk；回滚=删三旗标原 argv 重启
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"                 # tools/boot/ → 仓库根
@@ -45,6 +47,20 @@ if [[ -f "$ORBIT_TOML" ]]; then
   cp -a "$ORBIT_TOML" "$ORBIT_TOML.bak.$(date +%Y%m%dT%H%M%S)"
 fi
 
+# ---- G4 prefix-cache-disk 前提（v1.1.0 生产配置）----
+PREFIX_CACHE_DIR="${TP4F_PREFIX_CACHE_DIR:-$HOME/.cache/flare/prefix-cache/main}"
+IOU=$(cat /proc/sys/kernel/io_uring_disabled 2>/dev/null || echo 1)
+if [[ "$IOU" != "0" ]]; then
+  echo "BOOT-REFUSED: io_uring 不可用（io_uring_disabled=$IOU）——prefix-cache-disk 硬前提；处置见 docs/50" >&2
+  exit 2
+fi
+PC_FS=$(df --output=source "$TP4F_NODE_WORKROOT" 2>/dev/null | tail -1)
+if [[ "$PC_FS" =~ beegfs|nfs|overlay ]] || [[ -z "$PC_FS" ]]; then
+  echo "BOOT-REFUSED: prefix-cache 目录所在文件系统疑似网络 FS（$PC_FS）——O_DIRECT 直写必须本地 NVMe" >&2
+  exit 2
+fi
+mkdir -p "$PREFIX_CACHE_DIR"
+
 exec "$BIN" orbit run "$NODE1_HOST:$PKG_PRIMARY" \
   --cluster "$TP4F_ORBIT_CLUSTER" \
   --name flare-tp4 \
@@ -53,6 +69,9 @@ exec "$BIN" orbit run "$NODE1_HOST:$PKG_PRIMARY" \
   --max-concurrency 32 \
   --mtp-draft-tokens 5 --mtp-adaptive-verification --mtp-adaptive-verification-alpha 0.75 \
   --embedding-table-storage disk --embedding-table-resident-scales --embedding-table-cache-size 1GiB \
+  --prefix-cache-memory 0 \
+  --prefix-cache-disk "$PREFIX_CACHE_DIR" \
+  --prefix-cache-disk-limit "${TP4F_PREFIX_CACHE_LIMIT:-32GiB}" \
   --host 0.0.0.0 --port "$TP4F_API_PORT" \
   --served-model-name deepseek-v4.1-flash \
   --executable "$BIN"

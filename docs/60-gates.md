@@ -283,6 +283,37 @@ python3 tools/perf/matrix_client.py --label <label>-th --url "$TP4F_API_URL" --t
 
 ---
 
+## 60.7.5 prefix-cache-disk 四门微套件（v1.1.0 特性验收）
+
+> 可信级别：✅ 四门判定线与指标名为源集群 2026-11-08 收口口径；⚠️ 复刻方需以自身基线复跑。
+
+启用 prefix-cache-disk（docs/50 §50.6.5）后的特性专项验收——四门全过才算特性生效。**判“无回退 >4%”** 是干扰门判定线（A/B 各 ≥3 靴、480s 预热）。
+
+### G1 正确性
+- qeval 25 题子集：对照已知失败集（源集群口径 24/25，与 S0 同失败集）
+- needle 双跑（600K 两个 seed）：双 PASS
+- 10 轮长对话：逐轮 health 200
+
+### G2 落盘（指标名即 `/metrics` 键）
+- `flare_host_cache_stored_total` 增长、`store_failed_total` = 0
+- 记录目录出现 `<identity>-<fingerprint>/<consumed>-<digest>.ckpt` 结构
+- **跨重启命中**：重启组后同 seed 重放 needle——
+  - `flare_host_cache_hits_total` ≥ 1
+  - `flare_host_cache_reused_tokens` 接近全上下文（源集群实测：394,714 tokens 恢复 / 墙钟 1s / fetch_failed=0）
+- 源集群首日参考：85 条 / 1.6GB（limit 32GiB 用量 5%）
+
+### G3 干扰（对无该旗标的基线）
+- A/B 交替各 ≥3 靴、480s 预热；prefill 三档（8/32/64K）与 C1 判**无回退 >4%**
+- 源集群收口：prefill 全持平；C1 四格几何 +3.55%（其中 code-nt +11.6% 经三靴分解为**基线侧靴间漂移，非本特性收益**——引用时不得写成特性收益）
+
+### G4 稳定性
+- 全窗 health 200、零异常 rank exit
+- 记录目录 `du` 无失控膨胀（对照 limit）
+- KV 代价登记：21,277,312 → 20,811,264（−1.8%，staging 常驻 ≈344 MB/机）——预期行为不是故障
+
+### 状态备注
+S1 已获批转正为生产配置；其 24h 浸泡（soak-20261108T1030）进行中，2026-11-09 10:52 达标后补正式声明——**验收时如实标注浸泡状态，勿写成已满 24h**。
+
 ## 60.8 浸泡 soak
 
 - **工具**：[`tools/observe/soak_logger.sh`](../tools/observe/soak_logger.sh)（只读监测，不改服务）：

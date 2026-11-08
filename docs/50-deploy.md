@@ -202,6 +202,48 @@ journalctl --user -u flare-agent      # 日志
 - 重启后 GID 层首采样可能见到瞬态缺项（开机早期一个端口 GID 未填充），~1 分钟后自愈为齐；持续缺项才走 GID 洞流程（docs/70）。
 - watchdog 与 autoheal 是两层：watchdog 看全局，autoheal 动服务；实验窗摘 autoheal 时 watchdog 可留（只读探测）。
 
+## 50.6.5 prefix-cache-disk（v1.1.0 生产配置）
+
+多机纯磁盘前缀缓存：KV 逐出的前缀 checkpoint 持久落盘本地 NVMe，服务重启后同会话首请求直接从盘恢复上下文，跳过全量 prefill。实测：600K 上下文重启后恢复 394,714 tokens 仅 1 秒（冷跑同题约 86 秒）；同款部署社区实证 1,044,058 tokens 恢复 2.98 秒。上限即包契约每请求 1,048,576 tokens。
+
+**配置**（boot 模板已内建，在 S0 argv 后追加三旗标）：
+
+```bash
+--prefix-cache-memory 0 \
+--prefix-cache-disk ~/.cache/flare/prefix-cache/main \
+--prefix-cache-disk-limit 32GiB
+#（路径=四机同路径、本地 NVMe；limit 见下方容量算账）
+```
+
+**前提检查**（boot 模板 G4 已内建，人工核对清单）：
+
+- `cat /proc/sys/kernel/io_uring_disabled` = **0**（io_uring 可用是硬前提）
+- 记录目录在**本地 NVMe**（O_DIRECT 直写；禁放 NFS/BeeGFS 等网络文件系统）
+- 四机**同参同路径**：orbit 转发同一 argv，各机 home 同路径即满足
+
+**机制与约束**（复刻必知）：
+
+| 项 | 语义 |
+|---|---|
+| 多机强制 | `--prefix-cache-memory 0`（非 0 拒启）；每机本地目录只存自己 rank 的分片，四机文件同名等长；rank0 统一索引；生效 limit = 各机最小值 |
+| 写入 | 每轮请求的前缀 checkpoint 发布即后台流式落盘（不等 KV 压力触发）；io_uring + O_DIRECT、8MiB 分块、不污染 page cache；正常停服即已提交 |
+| 断电语义 | 极端断电最多退回上一个已 commit 检查点；缺口重算补上（代价几秒，不是错误） |
+| 命中 | 逐字节 token 前缀匹配，恢复最深一致点；客户端历史被改写（如 auto-compact）则退到最深一致处 |
+| 命名空间 | 按「包身份+投机状态模式+布局指纹」隔离——换包/重导出自动换命名空间不误读旧记录；记录目录随包退役同删 |
+| 代价 | staging 常驻 ≈344 MB/机（KV 容量 −1.8%，实测 21,277,312 → 20,811,264）；prefill 三档 ±1% 持平；C1 无格回退；出盘速率 ~570 MB/s/机 |
+
+**容量怎么选 limit**：
+
+```
+KV 全池镜像上限 ≈ KV tokens × 890 B/token ≈ 17.6 GiB/机（本集群 20.8M tokens 口径）
+记录树有链式重复、占用超线性 ⇒ 建议 limit = 全池上限的 1.5–2×
+本站取 32GiB/机（四机盘各 2.4T+ 可用；首日实测 1.6GB，用量 5%）
+```
+
+**回滚**：删三旗标按原 argv 重启即可，无残留（记录目录可留可删）。
+
+验收（复刻方）走 [docs/60 §prefix-cache-disk 四门微套件](60-gates.md)。
+
 ## 50.7 采样契约提醒
 
 **包契约钉死了采样参数**：`temperature` / `top_p` / `top_k` / `min_p` 全部无效（静默 clamp 到包默认），**只有 `seed` 生效且默认 0**——同一请求重复发送逐字相同。这与官方云 API 相反（每次随机）。客户端要多样性必须**自备随机 seed**。证据与验收含义（含 pr64k 必验 `cached_tokens==0` 的冷口径）见 [docs/60](60-gates.md) §采样契约。

@@ -1,10 +1,10 @@
 {
-  "version": "v1.0.0",
-  "releasedAt": "2026-11-08T08:14:00+08:00",
+  "version": "v1.1.0",
+  "releasedAt": "2026-11-08T11:00:00+08:00",
   "status": "FROZEN (tier A)",
-  "receipt": "releases/2026-11-08-s0-promoted/receipt.json",
-  "previous": "releases/2026-11-06-base-e2ee0ea4/receipt.json",
-  "tag": "v1.0.0",
-  "summaryZh": "S0 定版（tier A 正式生产基座）：三线齐备（P1-v2 PASS + W11 性能收口 + soak 24h 零异常）；身份不变 runtime e2ee0ea4 + 包 051842。",
-  "summaryEn": "S0 promoted to tier A production base: quality (P1-v2 PASS), perf (W11 closed) and stability (24h clean soak) all met; runtime e2ee0ea4 + package 051842 unchanged."
+  "receipt": "releases/2026-11-08-s1-prefix-cache-disk/receipt.json",
+  "previous": "releases/2026-11-08-s0-promoted/receipt.json",
+  "tag": "v1.1.0",
+  "summaryZh": "S0 定版 + prefix-cache-disk：重启后 600K 上下文 1 秒恢复（冷跑 86s）；四门收口（qeval 24/25 同失败集/落盘跨重启命中/干扰全持平/零异常）；24h 浸泡进行中（2026-11-09 10:52 达标后补正式声明）。",
+  "summaryEn": "S0 promoted base + prefix-cache-disk: 600K context restored in 1s after restart (vs ~86s cold); four-gate receipt closed (quality/persist/interference/stability); 24h soak in progress."
 }

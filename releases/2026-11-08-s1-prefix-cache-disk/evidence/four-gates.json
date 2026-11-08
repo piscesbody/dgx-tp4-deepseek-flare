@@ -1,0 +1,14 @@
+{
+  "schema": "dgx-tp4-evidence-v1",
+  "gate": "prefix-cache-disk-four-gates",
+  "capturedAt": "2026-11-08",
+  "G1": { "qeval25": "24/25（与 S0 同失败集）", "needle600k": "双 PASS", "longChat": "10/10 health 200" },
+  "G2": {
+    "stored_total": "85 条首日", "volume": "1.6GB（limit 32GiB 用量 5%）", "store_failed_total": 0,
+    "restartHit": { "reused_tokens": 394714, "wall_seconds": 1, "fetch_failed": 0 },
+    "communityReference": "1,044,058 tokens / 2.98s（同款部署）"
+  },
+  "G3": { "prefill_8_32_64k": "全持平（±1%）", "c1_geo_delta": "+3.55%", "c1_note": "code-nt +11.6% 为基线侧靴间漂移，非特性收益（三靴分解结论）", "threshold": "无回退 >4%" },
+  "G4": { "kv_before": 21277312, "kv_after": 20811264, "kv_delta_pct": "-1.8%（staging ≈344MB/机）", "disk_write_rate": "~570 MB/s/机", "anomaly": "零异常 rank exit / health 全窗 200" },
+  "soakStatus": "soak-20261108T1030 进行中（达标点 2026-11-09 10:52）"
+}
