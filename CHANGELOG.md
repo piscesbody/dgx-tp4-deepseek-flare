@@ -4,7 +4,26 @@
 
 ## Unreleased
 
-### Added — AI 一次性部署优化（v1.1 候选）
+（空）
+
+## v1.1.0 — 2026-11-08（本批次后半，见下方 prefix-cache-disk 条目）
+
+## v1.0.0 — 2026-11-08
+
+S0 转正为 tier A 正式生产基座（用户预授权，浸泡满 24h 自动触发）。身份不变：runtime `e2ee0ea4` + 包 `gb10-tp4-202611051842`。
+
+### Changed
+- 版本状态 v1.0.0-rc → v1.0.0（tier A）：转正判据三线齐备并落收据（releases/2026-11-08-s0-promoted/）
+  - 质量：P1-v2 = PASS（p1full-20261106T2145 门子项全过 + eqgate v2 语义门 9/9；逐字 16/18 保留为历史）
+  - 性能：W11 收口——prefill 8/32/64/128K = 4679/5015/5079/4933 tok/s；C1 四格几何 86.5
+  - 稳定性：soak-20261107T0817 干净跑满 24h（KV 21,277,312 全程 0% 偏差、零 rank exit）
+- README 定版成果表更新为收口口径；rc 收据归档（两代保留规则）
+
+### Added — AI 一次性部署优化（随本版一并发布）
+- **pilot 编排器**（tools/pilot/）：11 阶段状态机（status/next/run/verify/report）；CONFIRM_HUMAN 确认门（exit 3）；远端长任务 setsid 防护；自建 SHA 锚策略（复刻对齐判据=质量门数字）
+- **AI-RUNBOOK.md**：工具无关 agent 契约（唯一执行方式/退出码协议/排障协议/禁止事项）；CLAUDE.md/AGENTS.md 入口指针
+- **部署件补齐**：import 体检（防缺模块烧 GPU 调优）、导出前置四断言、promote-pkg/preseed-cache、heliopause 冷启动自建、内核 64k 安装脚本（高危确认门+回滚锚）、固件 check/刷写分离、rdma-smoke、GSM8K 自转器、SSH 跳板配置生成
+- **P0 断链修复**：boot 模板路径+三护栏、量具坏引用、pgrep 守卫现名、RFC5737 行首漏检、**站点 CX7 补丁文件落地**（真实 972e28e4 基底验证过）、上游 clone URL
 - **pilot 编排器**（tools/pilot/）：11 阶段状态机（status/next/run/verify/report）；CONFIRM_HUMAN 确认门（exit 3）；远端长任务 setsid 防护；自建 SHA 锚策略（复刻对齐判据=质量门数字）
 - **AI-RUNBOOK.md**：工具无关 agent 契约（唯一执行方式/退出码协议/排障协议/禁止事项）；CLAUDE.md/AGENTS.md 入口指针
 - **部署件补齐**：import 体检（防缺模块烧 GPU 调优）、导出前置四断言、promote-pkg/preseed-cache、heliopause 冷启动自建、内核 64k 安装脚本（高危确认门+回滚锚）、固件 check/刷写分离、rdma-smoke、GSM8K 自转器、SSH 跳板配置生成

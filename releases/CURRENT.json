@@ -1,10 +1,10 @@
 {
-  "version": "v1.0.0-rc",
-  "releasedAt": "2026-11-07T13:50:00+08:00",
-  "status": "RC",
-  "receipt": "releases/2026-11-06-base-e2ee0ea4/receipt.json",
-  "previous": null,
-  "tag": "v1.0.0-rc",
-  "summaryZh": "首版 rc：2026-11-06 冻结基座（上游 972e28e4+host64+CX7，runtime e2ee0ea4，包 051842 tier B）配方 + 质量门/性能门量具 + 十章复刻手册。正式 v1.0.0 待 soak 达标与 promotion 批准。",
-  "summaryEn": "First release candidate: frozen-base recipe (upstream 972e28e4 + host64 + site CX7, runtime e2ee0ea4, package 051842 tier B), gate tooling, and a ten-chapter replication manual. v1.0.0 pending soak pass and owner promotion."
+  "version": "v1.0.0",
+  "releasedAt": "2026-11-08T08:14:00+08:00",
+  "status": "FROZEN (tier A)",
+  "receipt": "releases/2026-11-08-s0-promoted/receipt.json",
+  "previous": "releases/2026-11-06-base-e2ee0ea4/receipt.json",
+  "tag": "v1.0.0",
+  "summaryZh": "S0 定版（tier A 正式生产基座）：三线齐备（P1-v2 PASS + W11 性能收口 + soak 24h 零异常）；身份不变 runtime e2ee0ea4 + 包 051842。",
+  "summaryEn": "S0 promoted to tier A production base: quality (P1-v2 PASS), perf (W11 closed) and stability (24h clean soak) all met; runtime e2ee0ea4 + package 051842 unchanged."
 }

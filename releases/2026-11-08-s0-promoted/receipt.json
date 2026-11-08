@@ -1,0 +1,60 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v1.0.0",
+  "releasedAt": "2026-11-08T08:14:00+08:00",
+  "status": "FROZEN",
+  "tier": "A",
+  "baseFrozenAt": "2026-11-06T14:45:00+08:00",
+  "supersedes": "v1.0.0-rc",
+  "lineage": {
+    "upstreamMain": "972e28e44781d8d0c84d70ae434db92c36076a43",
+    "patches": [
+      { "file": "patches/host64-254d0271.patch", "role": "64KiB 宿主页归属修复" },
+      { "file": "patches/site-cx7-b422c57f.patch", "role": "CX7 分发准入鲁棒性（纯上游基线无法起服，本补丁为起服硬前提）" },
+      { "file": "patches/export-econ/124.patch", "role": "导出提速（站点例外，上游未合并）" },
+      { "file": "patches/export-econ/125.patch", "role": "同上" },
+      { "file": "patches/export-econ/157.patch", "role": "同上" },
+      { "file": "patches/export-econ/209.patch", "role": "NVIDIA open PR" }
+    ],
+    "effectiveSourceCommit": "b422c57f38d1f38ee6e14a4de1530bdb41caed9a",
+    "exportSourceCommit": "e96d9233"
+  },
+  "artifacts": {
+    "runtimeSHA256": "e2ee0ea4b1c84c259e0458948df4c82eda8fb8fc12a352441ca0722b7f086102",
+    "heliopauseSHA256": "24df6e5265b31a084514d6d82060de3ce02feb23073764e7a6cf219c81d767fc",
+    "bootSHA256": "5b2b577eff429e90f96f647a5d5e63792a5851c82aaab4e51e8afbf1f15b18ca",
+    "package": "gb10-tp4-202611051842",
+    "packagePrimarySHA256": "3150e0f7159d29a360ab6b74e4da0607e0c05e6a9dad54d35aa31ab4fcc7630a",
+    "exportFlags": "--ranks 4 --roce-ring --gpus 0 --max-concurrency 32 --image-concurrency 4 --prefill-chunk-size 8192 --mtp-draft-tokens 5 --expert-scale-compression native --prompt-logprobs --markov-head-quantization fp8 --vocabulary-parallel-sampling",
+    "port": 8100,
+    "servedModelName": "deepseek-v4.1-flash",
+    "kvTokens": 21277312
+  },
+  "quality": {
+    "verdict": "P1-v2 = PASS（转正判据线 1）",
+    "goldenV11": "294/300",
+    "qeval": "71/75 (code_word_wrap, code_interval_intersect, json_escape, math_m9)",
+    "eqgate": "v1 逐字 17/18（json_sq10 围栏偏差已登记）；v2 语义门 capture 20/20 + verify 9/9 —— P1-v2 PASS（label p1full-20261106T2145）",
+    "eqgateVerdictNote": "逐字 eqgate 16/18 NOT-ALIGNED 保留为历史记录；所有者 2026-11-06 接受 eqgate v2 语义门为晋升判据",
+    "needle600k": "PASS, prompt_tokens 394714",
+    "gsm8k": "p=0.8238（479 vs 481，配对 McNemar 无显著差异）"
+  },
+  "perf": {
+    "verdict": "W11 收口（转正判据线 2）",
+    "prefill_tok_s": { "8k": 4679, "32k": 5015, "64k": 5079, "128k": 4933 },
+    "decode_c1_tok_s": { "code": 127.89, "prose": 76.99 },
+    "c1Geo": 86.5
+  },
+  "stability": {
+    "verdict": "soak-20261107T0817 干净跑满 24h（转正判据线 3）",
+    "soakWindow": "2026-11-07 08:17 → 2026-11-08 08:14+08:00",
+    "kvStability": "KV 21,277,312 全程 0% 偏差",
+    "rankExits": 0,
+    "probes": "全绿（5 分钟探针全窗 PASS）"
+  },
+  "promotion": {
+    "authorizedBy": "owner 预授权（24h 浸泡自动触发，2026-11-08 08:14 达标）",
+    "evidence": ["releases/2026-11-08-s0-promoted/evidence/promotion-triple.json"],
+    "tag": "v1.0.0"
+  }
+}

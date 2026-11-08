@@ -8,15 +8,17 @@
 
 | | |
 |---|---|
-| **版本** | **v1.0.0-rc**（正式 v1.0.0 待 24h 浸泡达标与所有者 promotion 批准） |
-| 基座冻结 | 2026-11-06（rc 收据定版 2026-11-07） |
+| **版本** | **v1.1.0**（当前生产配置：S0 定版 + prefix-cache-disk；见下方特性段与 [CHANGELOG](CHANGELOG.md)） |
+| 基座定版 | 2026-11-06 冻结 · **2026-11-08 转正 tier A（正式生产基座）** |
 | 上游基线 | flare main `972e28e4` + host64 补丁 + 站点 CX7 补丁（有效源码 `b422c57f`） |
 | runtime | `e2ee0ea4…026102`（SHA256） |
-| 模型包 | `gb10-tp4-202611051842`（tier B：包沿用、runtime 混合源码不重导出） |
+| 模型包 | `gb10-tp4-202611051842`（冻结时 tier B；定版后 tier A） |
 | 服务 | 端口 8100 · 模型 `deepseek-v4.1-flash` · 4 秩 TP4 · KV ≈21.8M tokens（rank0） |
 | 平台 | 内核 7.0.0-1019-nvidia-64k · CX7 28.50.1002 · BIOS 0ACUM028 · GPU 300–2500 MHz |
 
-## 定版成果（2026-11-06 冻结基座实测，收据见 [releases/](releases/CURRENT.json)）
+## 定版成果（S0：2026-11-06 冻结实测；2026-11-08 三线齐备转正 tier A，收据见 [releases/](releases/CURRENT.json)）
+
+**转正判据**：① 质量 P1-v2 = PASS（门子项全过 + eqgate v2 语义门 9/9；逐字 16/18 保留为历史）② 性能 W11 收口（下表）③ 稳定性 soak-20261107T0817 干净跑满 24h（KV 21,277,312 全程 0% 偏差、零 rank exit、探针全绿）。身份不变：runtime `e2ee0ea4` + 包 `051842`。
 
 **质量门**
 
@@ -32,7 +34,7 @@
 
 | 指标 | 8K | 32K | 64K | 128K |
 |---|---|---|---|---|
-| prefill tok/s | 4679 | 4667 | 4630 | 4394 |
+| prefill tok/s | 4679 | 5015 | 5079 | 4933 |
 
 | 指标 | c1 | c2 | c4 |
 |---|---|---|---|
@@ -40,6 +42,37 @@
 | decode prose tok/s | 77.0 | 109.0 | 158.3 |
 
 C1 四格几何均值 86.5；c8（README 同款工具）210–218 tok/s；已知边界：128K prefill 较官方 README 低 ~10%。
+
+## 特性：prefix-cache-disk 多机纯磁盘前缀缓存（v1.1.0，已转正生产配置）
+
+**一句话**：KV 逐出的前缀 checkpoint 持久落盘本地 NVMe，服务重启后同会话首请求直接从盘恢复上下文，跳过全量 prefill。实测：600K 上下文重启后恢复 394,714 tokens 仅 **1 秒**（冷跑同题约 86 秒）；同款部署社区实证 1,044,058 tokens 恢复 2.98 秒。上限即包契约每请求 1,048,576 tokens。
+
+**配置**（在 S0 argv 后追加三旗标，其余不动）：
+
+```bash
+--prefix-cache-memory 0 --prefix-cache-disk ~/.cache/flare/prefix-cache/main --prefix-cache-disk-limit 32GiB
+
+# prefix-cache-disk 路径指向各机本地 NVMe（四机同路径）；limit 建议全池上限 1.5–2×，见 docs/50
+```
+
+**四门验收收据**（源集群实测，复刻方按 [docs/60 §四门微套件](docs/60-gates.md) 自验）：
+| 门 | 结果 |
+|---|---|
+| G1 正确性 | qeval 24/25（与 S0 同失败集）；needle 600K 双 PASS；长对话 10/10 health 200 |
+| G2 落盘 | 85 条 / 1.6GB 首日（limit 32GiB 用量 5%）；跨重启命中：恢复 394,714 tokens / 墙钟 1s / fetch_failed=0 |
+| G3 干扰 | prefill 三档全持平；C1 四格几何 +3.55%（其中 code-nt +11.6% 经三靴分解为基线侧靴间漂移，非本特性收益） |
+| G4 稳定性 | KV 21,277,312 → 20,811,264（−1.8%，staging 代价）；staging 常驻 ≈344 MB/机 |
+
+**机制与约束**（部署必读，详见 [docs/50 §prefix-cache-disk](docs/50-deploy.md)）：
+- 多机包强制 `--prefix-cache-memory 0`（非 0 拒启）；四机必须**同参同路径**（orbit 转发同一 argv，各机 home 同路径即满足）；生效 limit = 各机最小值
+- 前提：内核 io_uring 可用（`/proc/sys/kernel/io_uring_disabled` = 0）；记录目录必须在**本地 NVMe**（O_DIRECT 直写，禁放 NFS/BeeGFS 等网络文件系统）
+- 写入：前缀 checkpoint 发布即后台流式落盘（io_uring + O_DIRECT、8MiB 分块、不污染 page cache）；正常停服即已提交；极端断电最多退回上一个已 commit 检查点（缺口重算补上，代价几秒，不是错误）
+- 命中：逐字节 token 前缀匹配，恢复最深一致点；客户端历史被改写（如 auto-compact）则退到最深一致处
+- 命名空间：按“包身份+投机状态模式+布局指纹”隔离——换包/重导出自动换命名空间不误读旧记录；记录目录随包退役同删
+- 容量：KV ≈890 B/token/机 ⇒ 全池镜像上限 ≈17.6 GiB/机；记录树有链式重复、占用超线性 ⇒ 建议 limit = 全池上限 1.5–2×（本站取 32GiB/机）；出盘速率实测 ~570 MB/s/机
+- 回滚：删三旗标按原 argv 重启即可，无残留（记录目录可留可删）
+
+> 状态备注：S1 已获批准转正为生产配置；其 24h 浸泡（soak-20261108T1030）进行中，2026-11-09 10:52 达标后补正式声明。
 
 ## AI 驱动部署（推荐路径）
 

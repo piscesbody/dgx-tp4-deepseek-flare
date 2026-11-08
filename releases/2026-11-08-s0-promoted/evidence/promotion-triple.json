@@ -1,0 +1,16 @@
+{
+  "schema": "dgx-tp4-evidence-v1",
+  "gate": "s0-promotion-triple",
+  "triggeredAt": "2026-11-08T08:14:00+08:00",
+  "lines": {
+    "quality": "P1-v2 = PASS：p1full-20261106T2145 门子项全过（gate 子门 rc=0）+ eqgate v2 capture 20/20 + 3 靴 verify 9/9；逐字 eqgate 16/18 NOT-ALIGNED 保留为历史（所有者 2026-11-06 已接受语义门为晋升判据）",
+    "perf": "W11 收口：C1 四格几何 86.5；prefill 8/32/64/128K = 4679/5015/5079/4933 tok/s",
+    "stability": "soak-20261107T0817 干净跑满 24h：KV 21,277,312 全程 0% 偏差、零 rank exit、探针全绿"
+  },
+  "identity": {
+    "runtime": "e2ee0ea4b1c84c259e0458948df4c82eda8fb8fc12a352441ca0722b7f086102",
+    "package": "gb10-tp4-202611051842",
+    "tierUpgrade": "B（冻结时）→ A（定版）——runtime 与包身份未变，重导出未发生"
+  },
+  "authorization": "用户预授权：浸泡满 24h 自动触发转正（2026-11-08 08:14）"
+}
