@@ -115,6 +115,15 @@ GSM8K 数据路径在 site/site.env。结果 ALIGNED 才算完成。
 请照 AI-RUNBOOK.md 先 pilot.sh status 看进度，从当前阶段继续部署到验收。
 ```
 
+**升级已部署集群（如 S0 → v1.1.0 启用 prefix-cache-disk）**
+
+```text
+本集群已按本仓库旧版部署且服务在线。请照 AI-RUNBOOK.md 升级到当前 main：
+git pull 后按 docs/50 整组停服，用更新后的 boot 模板起服（prefix-cache-disk 三旗标已内置），
+再按 docs/60 §60.7.5 四门微套件验收。前提不满足（io_uring/本地 NVMe）时按护栏提示处置；
+动手前先把回滚路径讲给我听。
+```
+
 </details>
 
 ## 复刻路线
@@ -130,6 +139,22 @@ cp site/site.env.example site/site.env   # 填你的节点/地址/路径（占�
 bash -c 'source tools/lib/site.sh && echo OK'
 cd env && bash bootstrap.sh              # 无外网：先按 env/WHEELHOUSE.md 自助生成 wheelhouse 再 bootstrap-offline.sh
 ```
+
+## 从旧版本升级（已部署集群）
+
+以 S0（≤v1.0.0）→ v1.1.0 启用 prefix-cache-disk 为例——**argv-only 变更：无重导出、无换核、runtime/包身份不变**：
+
+```bash
+git pull origin main     # 配方仓库快进（你的 site.env / deploy/ 状态是本地文件，不受影响）
+```
+
+1. **整组停服**（STOP 纪律，[docs/50 §50.5](docs/50-deploy.md)——不单独恢复秩）
+2. **前提自查**：`cat /proc/sys/kernel/io_uring_disabled` = 0；记录目录（默认 `~/.cache/flare/prefix-cache/main`）在本地 NVMe
+3. **用更新后的 boot 模板起服**——三旗标已默认内置，G4 护栏自动检查前提（不满足拒启并指路）
+4. **跑 [docs/60 §60.7.5](docs/60-gates.md) 四门微套件验收**
+5. 回滚 = 删三旗标按原 argv 重启，无残留；KV −1.8%（staging 常驻）是预期行为不是故障
+
+> 配方仓库**不做本地修改**（要走 [docs/80](docs/80-versioning.md) 定版流程）——因此升级永远是快进 pull，不会遇到冲突/rebase。
 
 ## 仓库含什么 / 不含什么
 
