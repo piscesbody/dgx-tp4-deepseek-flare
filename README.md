@@ -130,7 +130,7 @@ git pull 后按 docs/50 整组停服，用更新后的 boot 模板起服（prefi
 
 **8 步**：站点配置 → [10 环网](docs/10-fabric.md) → [20 主机底座](docs/20-host-platform.md) → [30 源码与补丁](docs/30-upstream-patches.md) → [40 构建与导出](docs/40-build-export.md) → [50 部署启动](docs/50-deploy.md) → [60 验收](docs/60-gates.md) → [70 排障](docs/70-troubleshooting.md)。总览：[docs/00](docs/00-overview.md)。
 
-不达标排查调优 → [docs/70](docs/70-troubleshooting.md)（症状→判别→根因→处置）。发新版本走 main 线：[docs/80](docs/80-versioning.md)。
+不达标排查调优 → [docs/70](docs/70-troubleshooting.md)（症状→判别→根因→处置）。发新版本走 main 线：[docs/80](docs/80-versioning.md)；定版校验收据链用 `python tools/lib/check-release.py`（只读；旧代收据自动降级，新代收据须含 artifacts/quality/perf/environment/promotion 段）。
 
 ## 快速开始（三行）
 

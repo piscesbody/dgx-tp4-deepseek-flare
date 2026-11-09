@@ -81,15 +81,23 @@ README 版本卡与成果表必须与 CURRENT.json 指向的收据一致——`t
 
 ```bash
 # 提交前（五步齐后）
-bash tools/lib/selfcheck.sh          # 语法+黑名单+README↔CURRENT 一致性
-python - <<'PY'                      # 收据 schema 校验
-import json, jsonschema, pathlib
-r = json.load(open(pathlib.Path('releases')/'CURRENT.json', encoding='utf-8'))
-rec = json.load(open(r['receipt'], encoding='utf-8'))
-assert rec['schema'] == 'dgx-tp4-release-v2'
-assert rec['artifacts']['runtimeSHA256'].startswith(open('config/recipe.env').read().split('RUNTIME_SHA256=')[1][:8])
-PY
+bash tools/lib/selfcheck.sh            # 语法+黑名单+CRLF+README↔CURRENT 一致性
+python tools/lib/check-release.py      # 收据链只读校验（退出码见脚本头；v1.1.0 及更早走 legacy 降级）
 git add -A && git commit -m "release: vX.Y.Z …" && git tag -a vX.Y.Z -m "…"
+```
+
+`check-release.py` 覆盖：CURRENT ↔ 收据版本一致、schema 白名单（`dgx-tp4-release-v2`）、收据存在且路径限定在 `releases/` 下、runtimeSHA256 与 `config/recipe.env` 对账、tag 为 annotated 且与版本一致、README 版本号、previous 指针。v1.2.0 起收据须含 `artifacts`/`quality`/`perf`/`environment`/`promotion` 五段。
+
+**v1.2.0 起发布必须带 `--require-strict`**：收据若仍是旧结构或五段不齐，直接失败（退出码 6），预期输出照抄下面两条之一：
+
+```text
+[FAIL] --require-strict 失败：v1.1.0 是历史收据结构（低于分界 v1.2.0），缺 artifacts、quality、perf、environment；发布断言不接受 legacy
+退出码=6（对照脚本头部退出码表）
+```
+
+```text
+[FAIL] 新结构收据缺段：environment（v1.2.0 起必填：artifacts/quality/perf/environment/promotion）
+退出码=6（对照脚本头部退出码表）
 ```
 
 ## 上游前进（flare main 更新时）
