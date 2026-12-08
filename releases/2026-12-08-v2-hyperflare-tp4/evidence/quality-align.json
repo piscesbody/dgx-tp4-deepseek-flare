@@ -1,0 +1,105 @@
+{
+  "gate_version": 2,
+  "baseline_dir": "tools/gate/baseline",
+  "gates": {
+    "gsm8k": {
+      "ok": true,
+      "main": {
+        "n": 500,
+        "both_ok": 469,
+        "both_bad": 12,
+        "a_only": 7,
+        "b_only": 12,
+        "agree": 481,
+        "agree_rate": 0.962,
+        "a_ok": 476,
+        "b_ok": 481,
+        "delta": -5,
+        "delta_acc": -0.01,
+        "discordant": 19,
+        "p_mcnemar": 0.359283447265625
+      },
+      "repeat": {
+        "vs_base": {
+          "n": 500,
+          "both_ok": 466,
+          "both_bad": 10,
+          "a_only": 9,
+          "b_only": 15,
+          "agree": 476,
+          "agree_rate": 0.952,
+          "a_ok": 475,
+          "b_ok": 481,
+          "delta": -6,
+          "delta_acc": -0.012,
+          "discordant": 24,
+          "p_mcnemar": 0.30745625495910645
+        },
+        "vs_main": {
+          "n": 500,
+          "both_ok": 465,
+          "both_bad": 14,
+          "a_only": 11,
+          "b_only": 10,
+          "agree": 479,
+          "agree_rate": 0.958,
+          "a_ok": 476,
+          "b_ok": 475,
+          "delta": 1,
+          "delta_acc": 0.002,
+          "discordant": 21,
+          "p_mcnemar": 1.0
+        }
+      },
+      "unstable": false,
+      "no_repeat": false,
+      "threshold": {
+        "min_agree": 0.93,
+        "p_alpha": 0.05
+      }
+    },
+    "qeval": {
+      "ok": true,
+      "n": 75,
+      "agree": 74,
+      "agree_rate": 0.9867,
+      "local_pass": 72,
+      "baseline_pass": 71,
+      "delta": 1,
+      "local_fail_ids": [
+        "code_interval_intersect",
+        "json_escape",
+        "math_m9"
+      ],
+      "baseline_fail_ids": [
+        "code_interval_intersect",
+        "json_count",
+        "json_escape",
+        "math_m9"
+      ],
+      "threshold": {
+        "min_agree": 0.933,
+        "max_total_delta": 2
+      }
+    },
+    "needle": {
+      "ok": true,
+      "rows": [
+        {
+          "target": 600000,
+          "local": "PASS",
+          "baseline": "PASS",
+          "local_ptok": 394714,
+          "baseline_ptok": 394714,
+          "same_prompt_tokens": true,
+          "same_verdict": true,
+          "both_pass": true,
+          "ok": true
+        }
+      ]
+    }
+  },
+  "input_valid": true,
+  "unstable": false,
+  "aligned": true
+}

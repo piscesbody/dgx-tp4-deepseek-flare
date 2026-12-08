@@ -105,7 +105,17 @@ python3 tools/gate/needle_local.py --base "$TP4F_API_URL" --model deepseek-v4.1-
 - **参考读数**：官方 marker 0.962 / content 0.944（`quality_gates.gsm8k.official_baseline`）；本地完整 P1 marker 479 vs 官方 481，McNemar p=0.82，重复臂 p=0.56。
 - **数据**：`$TP4F_GSM8K_DATA`（site.env 必填；获取方式见 [`evals/PROVENANCE.md`](../evals/PROVENANCE.md)，数据不入库）。
 
-### 60.2.6 本仓工具用法：run-gate-v2.sh 五步
+### 60.2.5.1 `tool_gate.py` 工具调用与 `ToolChoice::Named` 严格门（v2.0.0 新增）
+
+- **是什么**：[`tools/gate/tool_gate.py`](../tools/gate/tool_gate.py) 覆盖 20 个真实 Agent 工具调用场景（单/并行 `auto`、10 工具目录选择、嵌套/数组/枚举/整型/布尔 schema、shell/文件操作、多轮 tool result 续写、`required`/`named`/`none`、`finish_reason="stop"` 对照），默认在显式温度 `T=0.0` 与 `T=0.3` 各跑一遍。
+- **硬判定**：零脱轨（`derailment_count == 0`：无漏调、无非法 JSON 参数、无必填键缺失、无重复调用、无原始 DSML 标签泄漏、无非预期 `finish_reason`），且 `mode_named` 强制指定函数调用必须命中（直接检验 `patches/v2/02-tool-choice-named.patch`）。
+- **用法**（由 `run-gate-v2.sh` 第 6/6 步自动运行；单独运行）：
+
+```bash
+python3 tools/gate/tool_gate.py --base "$TP4F_API_URL/v1" --models deepseek-v4.1-flash --temperatures 0.0,0.3
+```
+
+### 60.2.6 本仓工具用法：run-gate-v2.sh 六步（含 `tool_gate`）
 
 [`tools/gate/run-gate-v2.sh`](../tools/gate/run-gate-v2.sh) 串联全部门（退出码契约 0/1/2/3 为不可变区，见 AGENTS.md 铁律 3）：
 
@@ -119,11 +129,12 @@ bash tools/gate/run-gate-v2.sh <label> --golden "$TP4F_GOLDEN_DIR/golden-crossbo
 | 步 | 内容 | 工具 |
 |---|---|---|
 | 前置 | 并发测量进程守卫（pgrep 命中即退出 3）→ 黄金集离线校验（无效即退出 2，不发请求）→ health 必须 HTTP 200 且 `status=ok` | pgrep + `tools/gate/eqgate.py validate` + curl |
-| 1/5 | qeval 75 | `tools/gate/qeval_runner.py` |
-| 2/5 | GSM8K 主跑 n500（8-shot / temp0.6 / mt1024 / c1） | `tools/gate/gsm8k_runner.py` |
-| 3/5 | GSM8K 重复臂（同配置第二遍，零分布） | 同上 |
-| 4/5 | needle 600k（R1 形，关思维链，钉 seed） | `tools/gate/needle_local.py` |
-| 5/5 | eqgate v1 逐字黄金门 verify | `tools/gate/eqgate.py verify` |
+| 1/6 | qeval 75 | `tools/gate/qeval_runner.py` |
+| 2/6 | GSM8K 主跑 n500（8-shot / temp0.6 / mt1024 / c1） | `tools/gate/gsm8k_runner.py` |
+| 3/6 | GSM8K 重复臂（同配置第二遍，零分布） | 同上 |
+| 4/6 | needle 600k（R1 形，关思维链，钉 seed） | `tools/gate/needle_local.py` |
+| 5/6 | eqgate v1 逐字黄金门 verify | `tools/gate/eqgate.py verify` |
+| 6/6 | `tool_gate` 工具调用与 `ToolChoice::Named` 严格门（20 场景 × T=0.0/0.3） | `tools/gate/tool_gate.py` |
 | 收尾 | 对齐判定（配对 McNemar + 重复臂零分布） | `tools/gate/align.py` |
 
 - 黄金集缺省取 `$TP4F_GOLDEN_DIR/golden-crossboot.json`（capture 产物）；仓库自带的 `tools/gate/golden-kernel-crossboot-18.json` 是源集群 capture 的参考件。旧数据有 `ct=null` 或缺 finish 的**必须另窗重新 capture，不得补造**（脚本内注释原文纪律）。
@@ -248,7 +259,27 @@ python3 tools/perf/matrix_client.py --label <label>-th --url "$TP4F_API_URL" --t
 
 ## 60.7 成果基线表（源集群定版数字）
 
-> **取数时间 2026-11-06/07，冻结基座**（`config/recipe.env`：runtime `e2ee0ea4…` + 包 `gb10-tp4-202611051842` tier B）。
+### 60.7.0 现役 `v2.0.0`（Hyperflare TP4，2026-12-08 定版）
+
+> **取数时间 2026-12-08**（`config/recipe.env`：三仓 `60f01cb2` / `36048656` / `e7b4549d` + `patches/v2/` + 核心 `gb10-tp4-202612080912`）。完整证据见 [`releases/2026-12-08-v2-hyperflare-tp4/`](../releases/2026-12-08-v2-hyperflare-tp4/receipt.json)。
+
+| 类别 | 门 / 指标 | `v2.0.0` 实测 | 说明 |
+|---|---|---|---|
+| 质量 | `qeval` 75 题 | **72 / 75** | 与官方基线（71/75）一致率 **98.7%** |
+| 质量 | `GSM8K ×2`（n500） | **95.2% / 95.0%**（0 错误） | McNemar `p=0.3593/0.3075`，复跑 `p=1.0000` |
+| 质量 | `needle 600k` | **PASS（33.14 s）** | `prompt_tokens = 394,714`（逐位一致） |
+| 质量 | `eqgate_v2 ×3` | **20/20 × 3（100.0%）** | 三轮全语义一致 |
+| 质量 | `tool_gate`（20 场景 × 2 温度） | **20/20 @ T=0.0 & T=0.3** | 零脱轨，含 `ToolChoice::Named` |
+| 性能 | 冷 Prefill 2K / 8K / 32K / 64K / 128K | **6,421.7 / 9,968.5 / 12,003.9 / 12,095.6 / 12,010.2 tok/s** | 8K/32K/128K 均达成对官方基准 `stable_gain: true` |
+| 性能 | `project-8k` Decode C1 / C4 / C16 / C32 | **102.24 / 197.35 / 362.96 / 538.13 tok/s** | 4/4 全员 `stable_gain: true`（+5.9% 至 +37.2%） |
+| 性能 | `local-code` C1 / C16；`local-prose` C1 / C16 | `112.27 / 441.79`；`59.38 / 271.68` tok/s | 14 项总几何均值 `0.991–0.999` |
+| 资源 | 单卡 GPU KV 池 / 冷启动耗时 | `6.2 GiB`（`7,401,600` tok，1,752 槽）/ `43.4 s` | 含 `--memory-limit=-10GiB` + `22GiB` Engram + `100G` NVMe 盘缓 |
+
+---
+
+### 60.7.1 历史参考：`v1.0.0` / `v1.1.0`（2026-11-06/07 旧架构冻结基座）
+
+> **取数时间 2026-11-06/07，旧单仓基座**（runtime `e2ee0ea4…` + 包 `gb10-tp4-202611051842` tier B）。保留作跨代对照。
 > **⚠️ 用法**：这是源集群在其设备、其窗口的实测，**不是你站的承诺值**。复刻集群以同工具同口径的**自身首测建基线**；下表只用作"数量级/合理性对照带"（偏差 >±10% 先查协议再查环境）。
 
 ### 质量

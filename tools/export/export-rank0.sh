@@ -1,40 +1,65 @@
 #!/usr/bin/env bash
-# export-rank0.sh — 模型导出 rank0（node1 发起端）。
-# 源：ops/changes/20261104-upstream-baseline/export-rank0-03.sh（2026-11-07 脱敏改造）
-# 改造面：路径/地址 → site.env + recipe.env；导出 flags 改由 config/recipe.env EXPORT_FLAGS
-# 注入（冻结原文含 --markov-head-quantization fp8 --vocabulary-parallel-sampling，
-# 与 -03 现场脚本差异即此两项，以 BASE-FREEZE-e2ee0ea4.json rebuild 段为准）。
-# 前提：docs/40 §导出环境 已就绪（venv、flashinfer-tip、dist、transport-bin 均在 NODE_WORKROOT 布局下）。
+# export-rank0.sh — Hyperflare v2.0.0 模型导出 rank0（node1 发起端）。
+# 特性：canonical LCM MXFP4 + 16K prefill 分块 + 闭环 ring_rsag_allreduce=True + 四前置护栏。
+# 用法：先在 node2..node4 启动 export-join.sh 1/2/3，再在 node1 执行本脚本。
 set -euo pipefail
+umask 077
+
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)"
 source "$LIB/site.sh"
 # shellcheck source=../../config/recipe.env
 source "$TP4F_REPO_ROOT/config/recipe.env"
 
-R="$TP4F_NODE_WORKROOT/upstream-baseline"        # 源码树 dist/transport-bin 所在（见 docs/40 布局）
-V="$TP4F_NODE_WORKROOT/export-venv"              # 导出 venv（四机同路径）
-FI="$TP4F_NODE_WORKROOT/flashinfer-tip"          # flashinfer git pin 检出
-export PYTHONPATH="$R/dist:$FI:$V/lib/python3.12/site-packages"
-export PATH="$R/transport-bin:$R/dist:$PATH"
-export B12X_ROCE_GID_INDEX="$TP4F_ROCE_GID_INDEX"
+V2="$TP4F_V2_ROOT"
+RECIPES_DIR="$V2/src/recipes"
+CONFIG_TOML="$V2/config/config.toml"
+RUNNER="$TP4F_REPO_ROOT/tools/export/export_runner.py"
 
-# ---- 前置断言（历史坑→护栏；任一失败拒绝导出）----
+[[ -d "$RECIPES_DIR/.venv" ]] || { echo "EXPORT-REFUSED: 未找到 $RECIPES_DIR/.venv（先运行 build-hyperflare-runtime.sh）" >&2; exit 2; }
+[[ -f "$CONFIG_TOML" ]] || { echo "EXPORT-REFUSED: 未找到 $CONFIG_TOML" >&2; exit 2; }
+
+# ---- 前置四断言（历史坑→护栏；任一失败拒绝导出）----
 # A1 内存门：UMA 下 OOM=整机断电级（docs/70 §70.5.3）
 AVAIL_KIB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-[[ "$AVAIL_KIB" -ge $((30*1024*1024)) ]] || { echo "EXPORT-REFUSED: MemAvailable $((AVAIL_KIB/1024/1024))GiB < 30GiB（先停旧组/查占用）" >&2; exit 2; }
-# A2 磁盘门：发布段峰值 ~750G + 起服 ingest 476G（源集群实录）
+[[ "$AVAIL_KIB" -ge $((KV_MEM_GATE_GIB * 1024 * 1024)) ]] || {
+  echo "EXPORT-REFUSED: MemAvailable $((AVAIL_KIB/1024/1024)) GiB < ${KV_MEM_GATE_GIB} GiB（先停旧组/查占用）" >&2
+  exit 2
+}
+# A2 磁盘门：canonical LCM 核心导出与临时缓存预留 >= 600G
 AVAIL_G=$(df --output=avail -BG "$TP4F_NODE_WORKROOT" | tail -1 | tr -dc '0-9')
-[[ "$AVAIL_G" -ge 750 ]] || { echo "EXPORT-REFUSED: NODE_WORKROOT 可用 ${AVAIL_G}G < 750G（发布段峰值；清理指引 docs/40 §40.3.4）" >&2; exit 2; }
+[[ "$AVAIL_G" -ge 600 ]] || {
+  echo "EXPORT-REFUSED: NODE_WORKROOT 可用 ${AVAIL_G}G < 600G（清理旧核心指引见 docs/40）" >&2
+  exit 2
+}
 # A3 僵尸 rank 占卡：任一 GPU 已用 >10MiB 即拒（须先整组停净）
 GPU_USED=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | sort -rn | head -1)
-[[ "${GPU_USED:-0}" -le 10 ]] || { echo "EXPORT-REFUSED: GPU 已用 ${GPU_USED}MiB（疑似僵尸 rank/残留进程；按 docs/70 §70.1.3 整组停净后重试）" >&2; exit 2; }
-# A4 服务不在线：health 200 说明现役组在跑，导出必须先停服（同内存账理由）
+[[ "${GPU_USED:-0}" -le 10 ]] || {
+  echo "EXPORT-REFUSED: GPU 已用 ${GPU_USED}MiB（疑似僵尸 rank/残留进程；请整组停净后重试）" >&2
+  exit 2
+}
+# A4 服务不在线：health 200 说明现役组在跑，导出必须先停服
 if curl -s -o /dev/null -m 3 "$TP4F_API_URL/health"; then
-  echo "EXPORT-REFUSED: $TP4F_API_URL health 有响应——服务在线时禁止导出（内存账+量具独占纪律）" >&2; exit 2
+  echo "EXPORT-REFUSED: $TP4F_API_URL/health 有响应——服务在线时禁止导出" >&2
+  exit 2
 fi
 
-cd "$R/source"
-exec "$V/bin/python" -m ignition export \
-  "$TP4F_CHECKPOINT_DIR" \
-  --rendezvous "${TP4F_RENDEZVOUS_ADDR}:${TP4F_RENDEZVOUS_PORT}" \
-  $EXPORT_FLAGS
+export PATH="$V2/bin:$RECIPES_DIR/.venv/bin:/usr/local/cuda/bin:$PATH"
+export TMPDIR="${TMPDIR:-/var/tmp/hyperflare-export}"
+mkdir -p -m 700 "$TMPDIR"
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+export GLOO_SOCKET_IFNAME="$TP4F_FABRIC_IFACES"
+export B12X_ROCE_GID_INDEX="$TP4F_ROCE_GID_INDEX"
+export OMP_NUM_THREADS=2
+export OPENBLAS_NUM_THREADS=2
+export PYTHONMALLOC=malloc_debug
+export HF_SITE_RING_RSAG_ALLREDUCE="${EXPORT_RING_RSAG_ALLREDUCE:-1}"
+unset HF_SITE_RING_FP32_REDUCE || true
+
+cd "$RECIPES_DIR"
+# shellcheck disable=SC2086
+exec "$RECIPES_DIR/.venv/bin/python" -B "$RUNNER" export \
+  --config "$CONFIG_TOML" \
+  "$MODEL_NAME" \
+  --rendezvous "${TP4F_RENDEZVOUS_ADDR}:${TP4F_EXPORT_RENDEZVOUS_PORT}" \
+  $EXPORT_FLAGS "$@"

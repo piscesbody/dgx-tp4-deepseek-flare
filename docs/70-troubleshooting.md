@@ -261,7 +261,31 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
 |---|---|---|---|
 | 1 | `622cec10` | 2026-10-21 调研/首建期 | 早期 fork pin，已过时 |
 | 2 | `3563f331` | 2026-10-23 硬件 mesh 窗 | 站点补丁曾针对此 pin |
-| 3 | **`03de0b66`** | **现役** | `config/recipe.env FLASHINFER_PIN`；上游 pyproject 同 pin |
+| 3 | `03de0b66` | 2026-11-06（v1.x） | 旧架构 `v1.0.0 / v1.1.0` pin |
+| 4 | **`36048656`** | **现役（v2.0.0）** | `config/recipe.env UPSTREAM_FLASHINFER_SHA=36048656e1ba94e32ddc4fb8c7d52a1a678da2e2`（含 `#175/#246/#258/#259/#261/#272`） |
+
+---
+
+## 70.7 Hyperflare v2.0.0 专项排障
+
+### 70.7.1 `incomplete DeepSeek tool call at end of response`（流式工具调用中途截断）
+
+- **症状**：部分 Agent 客户端偶发 `incomplete DeepSeek tool call at end of response`，点击「继续」后恢复正常。
+- **最快判别**：核对当次响应的 `finish_reason` 与 `completion_tokens` 是否碰到了客户端设置的 `max_tokens`（或开启思考链后思考内容吃满上限导致 `<｜DSML｜function_calls>` 尚未闭合就被截断），同时查服务日志是否报错。
+- **根因**：通常不是服务崩溃，而是输出长度触顶或偶发生成未闭合 DSML 块；若服务侧日志无错且 `tool_gate.py` 20/20 通过，则属于客户端 `max_tokens` 偏紧或模型单次输出截断。
+- **处置**：① 适当调大 Agent 客户端的 `max_tokens`（建议 `>= 8192`）；② 确认 `patches/v2/02-tool-choice-named.patch` 已合入并跑一遍 `python3 tools/gate/tool_gate.py --base "$TP4F_API_URL/v1"` 验证 20/20 零脱轨。
+
+### 70.7.2 `hyperflare-tp4-memguard.service` 触发 `soft-stop` 或 `hard-stop`
+
+- **症状**：服务突然下线，查看 `$V2/logs/hyperflare-tp4-memguard-rank*.log` 出现 `soft-stop`（退出码 3）或 `hard-stop`（退出码 4）。
+- **最快判别**：读对应节点的 `memguard` 日志与 `journalctl --user -u hyperflare-tp4-memguard.service`，确认 `MemAvailable` 是否连续 3 次跌破 `4 GiB`（软阈）或 `2.5 GiB`（硬阈）。
+- **根因**：节点上启动了其它吃内存任务（如大文件编译、缓存未释放、或未设 `--memory-limit=-10GiB`），MemGuard 主动止损避免 GB10 UMA 整机死机。
+- **处置**：① 清理该节点额外内存占用；② 执行 `bash tools/boot/boot-cluster.sh.template stop` 彻底停净四机（不可单独拉起被停的单个 rank）；③ 确认四机 `MemAvailable >= 30 GiB` 后执行 `start` 整组拉起。
+
+### 70.7.3 SM121 内核同步与 RoCE barrier 挂死风险（历史坑已在 v2.0.0 修复）
+
+- 若仍停留在早于 `flashinfer@36048656` 的旧版本，SM121（每卡仅 48 SM）存在两类隐患：`PipelineTmaAsync.consumer_release()` 缺少 `sync_warp` 的共享内存竞态（`#258`）与 spin-barrier 未校验 `min_compute_sms` 导致的环网挂死风险（`#261`）。
+- 升级至 `v2.0.0` 固定的 `flashinfer@36048656e1ba94e32ddc4fb8c7d52a1a678da2e2` 并重导出 16K 核心即可彻底消除上述隐患。
 
 - **症状**：导出报 flashinfer 缺失/不兼容，或 runtime 加载与导出期内核行为不一致。
 - **最快判别**：venv 里实际安装的 flashinfer commit 是否等于 `FLASHINFER_PIN`。

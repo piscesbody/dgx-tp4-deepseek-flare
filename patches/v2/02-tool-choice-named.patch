@@ -1,0 +1,64 @@
+diff --git a/helios/src/server/request.rs b/helios/src/server/request.rs
+index 41414a3..de59923 100644
+--- a/helios/src/server/request.rs
++++ b/helios/src/server/request.rs
+@@ -260,8 +260,22 @@ pub(super) fn prepare_validated_inference(
+             compiler.delimiters(),
+         )?)
+     };
++    let envelope = output
++        .as_ref()
++        .and_then(crate::output::OutputPipeline::grammar_envelope);
++    let force_tool_grammar = raw.is_none()
++        && matches!(
++            request.tool_choice,
++            ToolChoice::Required | ToolChoice::Named(_)
++        )
++        && !request.tools.is_empty()
++        && request.tools.iter().all(|t| !t.custom)
++        && config.contract.frontend.tools.is_some()
++        && envelope.is_some();
+     let active_tools: Vec<crate::grammar::strict::StrictToolSpec> =
+-        if request.tool_choice != ToolChoice::None && request.tools.iter().any(|t| t.strict) {
++        if request.tool_choice != ToolChoice::None
++            && (request.tools.iter().any(|t| t.strict) || force_tool_grammar)
++        {
+             request
+                 .tools
+                 .iter()
+@@ -281,10 +295,7 @@ pub(super) fn prepare_validated_inference(
+     if has_active_strict_tool && raw.is_some() {
+         return Err("strict function tools are not supported on raw Completions".into());
+     }
+-    let envelope = output
+-        .as_ref()
+-        .and_then(crate::output::OutputPipeline::grammar_envelope);
+-    let grammar = if has_active_strict_tool {
++    let grammar = if has_active_strict_tool || force_tool_grammar {
+         use crate::grammar::strict::{AnswerConstraint, ToolGrammarPlan};
+         let answer_constraint = opts.constraint.as_ref().map(|c| match c {
+             Constraint::JsonObject => AnswerConstraint::JsonObject,
+@@ -506,7 +517,12 @@ pub(super) fn template_inputs<'a>(
+         Input::Conversation(messages) => (
+             super::inference::template_messages(
+                 messages,
+-                if shared_lowering {
++                if shared_lowering
++                    || matches!(
++                        request.tool_choice,
++                        ToolChoice::Required | ToolChoice::Named(_)
++                    )
++                {
+                     request.tool_choice.clone()
+                 } else {
+                     ToolChoice::Auto
+@@ -543,8 +559,7 @@ pub(super) fn template_inputs<'a>(
+     let tool_choice = match request.tool_choice {
+         ToolChoice::Auto => None,
+         ToolChoice::None => Some("none"),
+-        ToolChoice::Required => Some("required"),
+-        ToolChoice::Named(_) => Some("auto"),
++        ToolChoice::Required | ToolChoice::Named(_) => Some("required"),
+     };
+     if let Some(choice) = tool_choice {
+         options.insert("tool_choice".into(), choice.into());

@@ -1,0 +1,137 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v2.0.0",
+  "releasedAt": "2026-12-08T19:02:00+08:00",
+  "status": "FROZEN",
+  "tier": "C",
+  "supersedes": "v1.1.0",
+  "feature": "Hyperflare TP4 架构升级定版（三仓同步最新上游 + 16K 闭环 ring_rsag_allreduce + canonical LCM + 22GiB 零分配 Engram + 100G NVMe 前缀缓存 + systemd/MemGuard + ToolChoice::Named）",
+  "lineage": {
+    "upstreamRuntime": {
+      "repo": "https://github.com/NVIDIA/hyperflare-inference",
+      "commit": "60f01cb276c7ddaba8087793cd1f1c4dd4b84e6a"
+    },
+    "upstreamFlashinfer": {
+      "repo": "https://github.com/local-inference-lab/flashinfer",
+      "commit": "36048656e1ba94e32ddc4fb8c7d52a1a678da2e2"
+    },
+    "upstreamRecipes": {
+      "repo": "https://github.com/local-inference-lab/hyperflare-recipes",
+      "commit": "e7b4549d50f5659943984bfd8c52559b7cdeb907",
+      "patches": []
+    },
+    "runtimePatches": [
+      {
+        "file": "patches/v2/01-engram-zero-alloc-prio-gate.patch",
+        "sha256": "6c3795f337e573c20101e91d52ea637f44e95e00afb7fa8e284b981843f3631c",
+        "summary": "零分配并行 Engram RowCache 探测 + Layer-1 PriorityGate + 自适应 io_uring lane/batch"
+      },
+      {
+        "file": "patches/v2/02-tool-choice-named.patch",
+        "sha256": "52ee2c37f73ed6dfdcc1f1da1c97ed0d3e34d0cdd3efbc9b41aedafc2868ee4c",
+        "summary": "修复 OpenAI API ToolChoice::Named 强制工具调用解析与路由"
+      }
+    ]
+  },
+  "artifacts": {
+    "runtimeSHA256": "80facb6a45b7c3486643037665f137a1bd9bcbff8b404da8505e7080f8f09406",
+    "package": "gb10-tp4-202612080912",
+    "residentWeightsGiBPerRank": 73.376,
+    "exportTimeSecondsWarm": 1419,
+    "exportFlags": "--gpus 0 --ranks 4 --roce-ring --max-concurrency 32 --prefill-chunk-size 16384 --mtp-draft-tokens 7 --speculative-token-capacity 256 --speculative-graph-budget 14 --image-concurrency 4 --expert-scale-compression csf --draft-head-quantization nvfp4 --markov-head-quantization fp8 --mla-compute-mode bf16 --vocabulary-parallel-sampling --row-shard-prefill --row-shard-attention --autotune-effort default --compile-workers 4 --verbose",
+    "exportEnv": {
+      "HF_SITE_RING_RSAG_ALLREDUCE": "1"
+    },
+    "runtimeFlagsSummary": "--roce-ring --roce-proxy --gpus 0 --memory-limit=-10GiB --max-concurrency 32 --mtp-draft-tokens 7 --mtp-adaptive-verification --mtp-adaptive-verification-alpha 1.0 --embedding-table-storage disk --embedding-table-workers 8 --embedding-table-resident-scales --embedding-table-cache-size 22GiB --prefix-cache-disk <LOCAL_NVME> --prefix-cache-disk-limit 100G --prefix-cache-memory 0 --lossless-kv-compression off --prefix-cache-drain-on-shutdown=90s --transfer-streams 8 --host 0.0.0.0 --port 8100 --served-model-name deepseek-v4.1-flash --no-advertise",
+    "gpuKvPoolPerRank": {
+      "gib": 6.2,
+      "tokens": 7401600,
+      "snapshotSlots": 1752
+    },
+    "systemdUnits": [
+      "hyperflare-tp4.service (Restart=no, TimeoutStopSec=120, MemorySwapMax=0, LimitCORE=0)",
+      "hyperflare-tp4-memguard.service (soft=4GiB, hard=2.5GiB, 2s poll, 3 consecutive breaches)"
+    ]
+  },
+  "quality": {
+    "verdict": "ALIGNED (7/7 PASS)",
+    "measuredAt": "2026-12-08T18:30:00+08:00",
+    "qeval": {
+      "localPass": 72,
+      "total": 75,
+      "officialBaselinePass": 71,
+      "agreeRate": 0.9867
+    },
+    "gsm8k": {
+      "mainPass": 476,
+      "mainAcc": 0.952,
+      "mainMcNemarP": 0.3593,
+      "repeatPass": 475,
+      "repeatAcc": 0.950,
+      "repeatMcNemarP": 0.3075,
+      "repeatVsMainP": 1.0,
+      "errors": 0
+    },
+    "needle600k": {
+      "verdict": "PASS",
+      "promptTokens": 394714,
+      "officialPromptTokens": 394714,
+      "wallSeconds": 33.14
+    },
+    "eqgateV2": {
+      "runs": 3,
+      "passed": "20/20 x 3 (100.0%)"
+    },
+    "toolGate": {
+      "temperatures": [0.0, 0.3],
+      "strictPassed": "20/20 at both T=0.0 and T=0.3",
+      "derailments": 0
+    },
+    "alignVerdict": "ALIGNED"
+  },
+  "perf": {
+    "measuredAt": "2026-12-08T16:40:00+08:00",
+    "officialGb10Comparison": "7/7 cells stable_gain: true",
+    "prefillTokPerSec": {
+      "2K": 6421.7,
+      "8K": 9968.5,
+      "32K": 12003.9,
+      "64K": 12095.6,
+      "128K": 12010.2
+    },
+    "project8kDecodeTokPerSec": {
+      "c1": 102.24,
+      "c4": 197.35,
+      "c16": 362.96,
+      "c32": 538.13
+    },
+    "localDecodeTokPerSec": {
+      "codeC1": 112.27,
+      "codeC16": 441.79,
+      "proseC1": 59.38,
+      "proseC16": 271.68
+    },
+    "pairedGeomean14CellsVsLegacy": [0.9989, 0.9910, 0.9964],
+    "coldStartupSeconds": 43.4,
+    "weightLoadSeconds": 6.2
+  },
+  "environment": {
+    "platform": "4x NVIDIA DGX Spark (GB10 / SM121, 128 GiB UMA/node)",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC closed ring (MTU 9000, RoCEv2 GID index 3)",
+    "kernel": "7.0.0-1019-nvidia-64k",
+    "driver": "580.178.04",
+    "cx7Firmware": "28.50.1002",
+    "bios": "0ACUM028",
+    "gpuClockRangeMHz": "300,2500",
+    "steadyStateMemAvailableGiB": [9.63, 10.31, 10.54, 10.81]
+  },
+  "promotion": {
+    "authorizedBy": "owner (2026-12-08 production upgrade & v2.0.0 release approval)",
+    "evidence": [
+      "releases/2026-12-08-v2-hyperflare-tp4/evidence/perf-verdict.json",
+      "releases/2026-12-08-v2-hyperflare-tp4/evidence/quality-align.json"
+    ],
+    "tag": "v2.0.0",
+    "changelogSection": "v2.0.0 — 2026-12-08"
+  }
+}

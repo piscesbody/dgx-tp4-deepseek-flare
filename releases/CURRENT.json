@@ -1,10 +1,10 @@
 {
-  "version": "v1.1.0",
-  "releasedAt": "2026-11-08T11:00:00+08:00",
-  "status": "FROZEN (tier A)",
-  "receipt": "releases/2026-11-08-s1-prefix-cache-disk/receipt.json",
-  "previous": "releases/2026-11-08-s0-promoted/receipt.json",
-  "tag": "v1.1.0",
-  "summaryZh": "S0 定版 + prefix-cache-disk：重启后 600K 上下文 1 秒恢复（冷跑 86s）；四门收口（qeval 24/25 同失败集/落盘跨重启命中/干扰全持平/零异常）；24h 浸泡进行中（2026-11-09 10:52 达标后补正式声明）。",
-  "summaryEn": "S0 promoted base + prefix-cache-disk: 600K context restored in 1s after restart (vs ~86s cold); four-gate receipt closed (quality/persist/interference/stability); 24h soak in progress."
+  "version": "v2.0.0",
+  "releasedAt": "2026-12-08T19:02:00+08:00",
+  "status": "FROZEN (tier C)",
+  "receipt": "releases/2026-12-08-v2-hyperflare-tp4/receipt.json",
+  "previous": "releases/2026-11-08-s1-prefix-cache-disk/receipt.json",
+  "tag": "v2.0.0",
+  "summaryZh": "Hyperflare TP4 架构升级定版：三仓同步最新上游（recipes 零补丁）+ 16K 闭环 ring_rsag_allreduce + canonical LCM + 22GiB 零分配 Engram + 100G NVMe 前缀盘缓（drain=90s）+ 4x systemd/MemGuard + ToolChoice::Named；官方 7/7 性能格全员 stable_gain（Prefill 8K/32K/128K = 9,969/12,004/12,010 tok/s，project-8k C1/C4/C16/C32 = 102.2/197.3/363.0/538.1 tok/s），7/7 质量门（含 tool_gate 20/20 x2）全绿。",
+  "summaryEn": "Hyperflare TP4 architecture upgrade: 3-repo upstream sync (0 recipe patches), 16K closed-ring ring_rsag_allreduce, canonical LCM, 22GiB zero-alloc Engram RowCache, 100G NVMe prefix cache (90s drain), 4x systemd + UMA MemGuard, ToolChoice::Named fix; 7/7 official GB10 cells stable_gain and 7/7 quality gates PASS."
 }

@@ -6,6 +6,25 @@
 
 （空）
 
+## v2.0.0 — 2026-12-08
+
+**Hyperflare TP4 架构升级定版（tier C 主版本升级）**：从旧 `spark-local-inference` 单仓 + `orbit` 迁移至 **三仓 Hyperflare v2 架构**（`NVIDIA/hyperflare-inference@60f01cb2` + `local-inference-lab/flashinfer@36048656` + `local-inference-lab/hyperflare-recipes@e7b4549d`），16K 闭环 `ring_rsag_allreduce` + canonical LCM 导出 + `22 GiB` 零分配 Engram + 每节点 `100G` NVMe 硬盘前缀缓存（`drain=90s`）+ 4× `systemd` user units & UMA `MemGuard`。
+
+### Added
+- **极简站点补丁集（`patches/v2/`）**：仅保留 2 件 Rust 运行时补丁——`01-engram-zero-alloc-prio-gate.patch`（零分配并行 Engram `RowCache` 探测 + Layer-1 `PriorityGate` + 自适应 `io_uring`）与 `02-tool-choice-named.patch`（修复 OpenAI API `ToolChoice::Named` 强制工具调用）。`hyperflare-recipes` 与 `flashinfer` **零补丁**。
+- **构建与 16K 闭环导出工具链**：新增 `tools/export/build-hyperflare-runtime.sh`（三仓拉取/固定/打补丁/编译/`uv sync`/同步 peer）与 `tools/export/export_runner.py`（无交换机闭环 `ring_rsag_allreduce=True` + faulthandler + fence 日志），重写 `export-rank0.sh` 与 `export-join.sh`。
+- **生产级 `systemd` + UMA `MemGuard` 运维栈**：新增 `tools/boot/prod_memguard.sh`（每 2s 轮询 `MemAvailable`，软阈 4GiB 触发优雅停止刷盘，硬阈 2.5GiB `SIGKILL` 防 GB10 UMA 整机锁死）与 `tools/boot/render-systemd-units.sh`（四机 `Restart=no`、`TimeoutStopSec=120`、`MemorySwapMax=0`），重写 `boot-cluster.sh.template` 支持 `start/stop/status` 与 G1–G4 护栏。
+- **100G 本地 NVMe 硬盘前缀缓存 + 优雅停服刷盘**：默认开启 `--prefix-cache-disk-limit 100G --prefix-cache-memory 0 --lossless-kv-compression off --prefix-cache-drain-on-shutdown=90s`，配合 `--memory-limit=-10GiB`；单卡 GPU KV 池稳定为 `6.2 GiB`（`7,401,600` tokens，1,752 共享快照槽）。
+- **工具调用质量门（`tools/gate/tool_gate.py`）**：纳入 `run-gate-v2.sh` 第 6/6 步，覆盖 20 场景 × `T=0.0/0.3`（单/并行/10 工具目录/嵌套 schema/多轮/`required`/`named`/`none`），验证严格 20/20、零脱轨。
+- **上游版本雷达套件**：新增 `tools/observe/upstream_radar.py`、`tools/observe/deployed-pins.example.json` 与 `docs/85-upstream-radar.md`（纯 Python 标准库，支持 `--state` 去重与 `--exit-code-on-p0` 静默告警，附定时 Agent 提示词）。
+- **首个 strict 档位版本收据**：`releases/2026-12-08-v2-hyperflare-tp4/receipt.json`（完整五段 `artifacts/quality/perf/environment/promotion`，通过 `check-release.py --require-strict`），附脱敏性能与质量证据 JSON。
+
+### Changed
+- **性能跃升（首次 7/7 官方 GB10 格全员 `stable_gain: true`）**：冷 Prefill 8K/32K/64K/128K = **`9,968.5 / 12,003.9 / 12,095.6 / 12,010.2` tok/s**（较 v1.1.0 翻倍以上）；`project-8k` Decode C1/C4/C16/C32 = **`102.24 / 197.35 / 362.96 / 538.13` tok/s**；服务冷启动 `43.4s`（权重加载 `6.2s`）。
+- **质量全绿（7/7 PASS）**：`qeval` **72/75**（一致率 98.7%）、`gsm8k ×2` **95.2%/95.0%**（McNemar `p=0.3593/0.3075`，复跑 `p=1.0000`）、`needle 600k` **33.14s PASS**（`394,714` tokens 逐位一致）、`eqgate_v2 ×3` **20/20 × 3**、`tool_gate` **20/20 × 2**。
+- **两代收据保留与历史补丁归档**：`releases/2026-11-08-s0-promoted/` 字节不动移入 `releases/archive/`；旧单仓补丁归档至 `patches/legacy-v1/`。
+- **文档与 pilot 状态机全线对齐 v2.0.0**：更新 `README.md`、`AI-RUNBOOK.md`、`config/recipe.env`、`site/site.env.example`、`tools/lib/site.{sh,py}`、`tools/pilot/stages/06..09` 与 `docs/{00,30,40,50,60,70}`。
+
 ## v1.1.0 — 2026-11-08
 
 S1 新特性转正：**prefix-cache-disk 多机纯磁盘前缀缓存**（argv 变更）。在 S0 argv 后追加三旗标（`--prefix-cache-memory 0` / `--prefix-cache-disk <本地NVMe>` / `--prefix-cache-disk-limit 32GiB`），runtime/包身份不变。
@@ -17,16 +36,12 @@ S1 新特性转正：**prefix-cache-disk 多机纯磁盘前缀缓存**（argv �
 - docs/50 §50.6.5：机制与约束（多机强制 memory 0/四机同参同路径/命名空间隔离/断电语义/容量算账 1.5–2×）
 - 收据 releases/2026-11-08-s1-prefix-cache-disk/（四门证据 four-gates.json）
 
-### 状态备注
-S1 已获批转正生产配置；24h 浸泡（soak-20261108T1030）进行中，2026-11-09 10:52 达标后补正式声明。
-
-
 ## v1.0.0 — 2026-11-08
 
 S0 转正为 tier A 正式生产基座（用户预授权，浸泡满 24h 自动触发）。身份不变：runtime `e2ee0ea4` + 包 `gb10-tp4-202611051842`。
 
 ### Changed
-- 版本状态 v1.0.0-rc → v1.0.0（tier A）：转正判据三线齐备并落收据（releases/2026-11-08-s0-promoted/）
+- 版本状态 v1.0.0-rc → v1.0.0（tier A）：转正判据三线齐备并落收据（已归档至 `releases/archive/2026-11-08-s0-promoted/`）
   - 质量：P1-v2 = PASS（p1full-20261106T2145 门子项全过 + eqgate v2 语义门 9/9；逐字 16/18 保留为历史）
   - 性能：W11 收口——prefill 8/32/64/128K = 4679/5015/5079/4933 tok/s；C1 四格几何 86.5
   - 稳定性：soak-20261107T0817 干净跑满 24h（KV 21,277,312 全程 0% 偏差、零 rank exit）
@@ -35,32 +50,8 @@ S0 转正为 tier A 正式生产基座（用户预授权，浸泡满 24h 自动�
 ### Added — AI 一次性部署优化（随本版一并发布）
 - **pilot 编排器**（tools/pilot/）：11 阶段状态机（status/next/run/verify/report）；CONFIRM_HUMAN 确认门（exit 3）；远端长任务 setsid 防护；自建 SHA 锚策略（复刻对齐判据=质量门数字）
 - **AI-RUNBOOK.md**：工具无关 agent 契约（唯一执行方式/退出码协议/排障协议/禁止事项）；CLAUDE.md/AGENTS.md 入口指针
-- **部署件补齐**：import 体检（防缺模块烧 GPU 调优）、导出前置四断言、promote-pkg/preseed-cache、heliopause 冷启动自建、内核 64k 安装脚本（高危确认门+回滚锚）、固件 check/刷写分离、rdma-smoke、GSM8K 自转器、SSH 跳板配置生成
-- **P0 断链修复**：boot 模板路径+三护栏、量具坏引用、pgrep 守卫现名、RFC5737 行首漏检、**站点 CX7 补丁文件落地**（真实 972e28e4 基底验证过）、上游 clone URL
-- **pilot 编排器**（tools/pilot/）：11 阶段状态机（status/next/run/verify/report）；CONFIRM_HUMAN 确认门（exit 3）；远端长任务 setsid 防护；自建 SHA 锚策略（复刻对齐判据=质量门数字）
-- **AI-RUNBOOK.md**：工具无关 agent 契约（唯一执行方式/退出码协议/排障协议/禁止事项）；CLAUDE.md/AGENTS.md 入口指针
-- **部署件补齐**：import 体检（防缺模块烧 GPU 调优）、导出前置四断言、promote-pkg/preseed-cache、heliopause 冷启动自建、内核 64k 安装脚本（高危确认门+回滚锚）、固件 check/刷写分离、rdma-smoke、GSM8K 自转器、SSH 跳板配置生成
-- **P0 断链修复**：boot 模板路径+三护栏、量具坏引用、pgrep 守卫现名、RFC5737 行首漏检、**站点 CX7 补丁文件落地**（真实 972e28e4 基底验证过）、上游 clone URL
+- **部署件补齐**：import 体检、导出前置四断言、promote-pkg/preseed-cache、内核 64k 安装脚本、固件 check/刷写分离、rdma-smoke、GSM8K 自转器、SSH 跳板配置生成
 
 ## v1.0.0-rc — 2026-11-07
 
 首版候选：把一套已冻结定版的 4×DGX Spark（GB10）DeepSeek V4.1 Flash 1017 × Flare TP4 部署沉淀为可复刻仓库。
-
-### Added
-
-- **复刻配方十章手册**（docs/00–90）：环网（QSFP 环/寻址/MTU/GID3/mesh 验证）、主机底座（64k 内核/CX7 固件/BIOS/GPU 频率 2500）、上游补丁线（972e28e4+host64+站点CX7 的三层身份与 rebase 预案）、构建与导出（导出环境十坑/全量导出/增量重导出/export-econ 四补丁/preseed-cache/tier 语义）、部署启动（boot 流程/KV 公式/服务层/采样契约）、验收（质量门六件套+性能门口径+量具纪律）、排障（六类症状→处置）、版本管理（收据机制/五步定版）。
-- **验收量具全套**（tools/gate、tools/perf、tools/observe）：run-gate-v2（qeval/GSM8K×2/needle/eqgate 五步+McNemar 对齐）、eqgate v2 语义门、golden 300 全家桶、soak logger；全部站点参数化（site.env 驱动、占位符 fail-closed）。
-- **官方云 API 冻结基线副本**（tools/gate/baseline/）：qeval 71/75、GSM8K 0.962/0.944、needle 394,714——复刻集群第一轮对齐可直接引用。
-- **上游补丁**（patches/）：host64、export-econ×4（含 provenance）。
-- **版本收据链**（releases/）：首代收据 v1.0.0-rc（dgx-tp4-release-v2 schema），CURRENT.json 指针 + README 版本卡一致性由 selfcheck 强校验。
-- **站点配置抽象**（site/）：site.env.example（RFC5737 占位）+ netplan 渲染 + 双语言加载器。
-- **uv 环境方案**（env/）：pyproject + 在线/离线 bootstrap；uv.lock 待设备窗口生成（docs/90 §C1 跟踪）。
-- **脱敏防线**：config/banned-strings.txt 黑名单 + tools/lib/selfcheck.sh（语法/黑名单/CRLF/README↔收据一致性四检）。
-
-### Known Issues
-
-- uv.lock 未入库（需源集群 node1 生成 aarch64 锁）；wheelhouse 生成命令为占位说明。
-- perf 矩阵依赖 sd_bench_v019.py（TP4F_SD_BENCH），文件待设备窗口获取。
-- eqgate v2 黄金集在源集群设备端；复刻路径=按 docs/60 capture 自建或等待导出。
-- boot-cluster.sh.template 未含完整现场脚本（待 boot 原件凭据审计后完善）。
-- 正式 v1.0.0 阻塞于：24h 浸泡达标（2026-11-08 08:14 达标点）+ 所有者 promotion 批准。

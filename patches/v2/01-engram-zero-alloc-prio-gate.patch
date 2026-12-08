@@ -1,0 +1,831 @@
+diff --git a/helios/src/engram.rs b/helios/src/engram.rs
+index e68b91e..8282cb2 100644
+--- a/helios/src/engram.rs
++++ b/helios/src/engram.rs
+@@ -22,7 +22,7 @@ pub(crate) use reader::{Plane, PlaneSegment, Planes};
+ use std::fmt::Write;
+ use std::{
+     sync::{
+-        Arc, Mutex,
++        Arc, Condvar, Mutex,
+         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+         mpsc,
+     },
+@@ -419,6 +419,69 @@ fn next_reader_action(
+     }
+ }
+ 
++struct PriorityGate {
++    enabled: bool,
++    state: Mutex<(usize, bool)>,
++    cvar: Condvar,
++    warm_lock: Mutex<()>,
++}
++
++impl PriorityGate {
++    fn new() -> Self {
++        let enabled = std::env::var("FLARE_ENGRAM_PRIORITY_GATE").ok().as_deref() == Some("1");
++        Self {
++            enabled,
++            state: Mutex::new((0, false)),
++            cvar: Condvar::new(),
++            warm_lock: Mutex::new(()),
++        }
++    }
++
++    fn lock_warm(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
++        if !self.enabled {
++            return None;
++        }
++        Some(self.warm_lock.lock().unwrap_or_else(|e| e.into_inner()))
++    }
++
++    fn enter_high(&self) -> Option<HighPrioGuard<'_>> {
++        if !self.enabled {
++            return None;
++        }
++        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
++        st.0 += 1;
++        Some(HighPrioGuard(self))
++    }
++
++    fn wait_if_busy(&self, stop: &AtomicBool) {
++        if !self.enabled {
++            return;
++        }
++        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
++        while st.0 > 0 && !st.1 && !stop.load(Ordering::Acquire) {
++            st = self.cvar.wait(st).unwrap_or_else(|e| e.into_inner());
++        }
++    }
++
++    fn cancel(&self) {
++        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
++        st.1 = true;
++        self.cvar.notify_all();
++    }
++}
++
++struct HighPrioGuard<'a>(&'a PriorityGate);
++
++impl Drop for HighPrioGuard<'_> {
++    fn drop(&mut self) {
++        let mut st = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
++        st.0 = st.0.saturating_sub(1);
++        if st.0 == 0 {
++            self.0.cvar.notify_all();
++        }
++    }
++}
++
+ struct Job {
+     frame: usize,
+     generation: u32,
+@@ -460,6 +523,8 @@ fn run_reader_worker(
+     frames: [WorkerFrame<'_>; STAGING_FRAMES],
+     receiver: &mpsc::Receiver<Job>,
+     stop: &AtomicBool,
++    is_primary: bool,
++    gate: &PriorityGate,
+ ) {
+     let row_bytes = planes.row_bytes();
+     let warm_batch = warm_batch.max(1);
+@@ -489,7 +554,14 @@ fn run_reader_worker(
+                     } if prefetch_cap != 0 => Some((sequence, mailbox)),
+                     _ => None,
+                 };
+-                let output_bytes = job.requests.rows() * row_bytes;
++                let req_rows = job.requests.rows();
++                let large_gather = req_rows >= 2048;
++                let _high_guard = if is_primary && large_gather {
++                    gate.enter_high()
++                } else {
++                    None
++                };
++                let output_bytes = req_rows * row_bytes;
+                 assert!(output_bytes <= buffers.data_bytes);
+                 let output = unsafe {
+                     std::slice::from_raw_parts_mut(buffers.data as *mut u8, output_bytes)
+@@ -499,6 +571,12 @@ fn run_reader_worker(
+                         return Err("n-gram request cancelled".into());
+                     }
+                     let ids = job.requests.read(stop)?;
++                    if !is_primary && large_gather {
++                        gate.wait_if_busy(stop);
++                        if stop.load(Ordering::Acquire) {
++                            return Err("n-gram request cancelled".into());
++                        }
++                    }
+                     reader.gather_into_output(&planes, &ids, output)
+                 }))
+                 .unwrap_or_else(|_| Err("Engram reader panicked".into()));
+@@ -523,6 +601,7 @@ fn run_reader_worker(
+                 };
+                 // Release failed reads too, so shutdown can drain the graph.
+                 buffers.signal(job.generation);
++                drop(_high_guard);
+                 if has_pending_misses {
+                     commit_gathered_misses(
+                         reader,
+@@ -534,11 +613,21 @@ fn run_reader_worker(
+                 }
+             }
+             ReaderAction::Warm => {
++                if !is_primary {
++                    gate.wait_if_busy(stop);
++                    if stop.load(Ordering::Acquire) {
++                        pending_warm.clear();
++                        warm_cursor = 0;
++                        continue;
++                    }
++                }
++                let _warm_guard = gate.lock_warm();
+                 let end = (warm_cursor + warm_batch).min(pending_warm.len());
+                 // Advisory warming is best-effort and never poisons a staging frame.
+                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                     reader.warm(&planes, &pending_warm[warm_cursor..end])
+                 }));
++                drop(_warm_guard);
+                 warm_cursor = end;
+                 if warm_cursor >= pending_warm.len() {
+                     pending_warm.clear();
+@@ -612,10 +701,12 @@ struct Layer {
+     worker: Option<JoinHandle<()>>,
+     state: Mutex<[State; STAGING_FRAMES]>,
+     cancelled: Arc<AtomicBool>,
++    gate: Arc<PriorityGate>,
+ }
+ impl Drop for Layer {
+     fn drop(&mut self) {
+         self.cancelled.store(true, Ordering::Release);
++        self.gate.cancel();
+         self.sender.take();
+         if let Some(worker) = self.worker.take() {
+             let _ = worker.join();
+@@ -713,8 +804,14 @@ impl Shared {
+             return Err("invalid embedding delivery geometry".into());
+         }
+         let stream = Stream::open(context, device)?;
++        let gate = Arc::new(PriorityGate::new());
++        let env_warm_batch = std::env::var("FLARE_ENGRAM_WARM_BATCH")
++            .ok()
++            .and_then(|v| v.parse::<usize>().ok())
++            .filter(|&w| (256..=32768).contains(&w))
++            .unwrap_or(WARM_BATCH_ROWS);
+         let mut layers = Vec::new();
+-        for (table, mut reader) in index.tables.iter().zip(readers) {
++        for (table_index, (table, mut reader)) in index.tables.iter().zip(readers).enumerate() {
+             let staging_bytes = table.staging_payload_bytes(max_tokens)?;
+             let mut staging = Vec::with_capacity(STAGING_FRAMES);
+             for _ in 0..STAGING_FRAMES {
+@@ -739,9 +836,11 @@ impl Shared {
+             } else {
+                 0
+             };
+-            let warm_batch = WARM_BATCH_ROWS
++            let warm_batch = env_warm_batch
+                 .min(max_tokens.saturating_mul(table.heads))
+                 .max(1);
++            let worker_gate = gate.clone();
++            let is_primary = table_index == 0;
+             let worker = thread::Builder::new()
+                 .name(format!("flare-{}", table.event))
+                 .spawn(move || {
+@@ -754,12 +853,15 @@ impl Shared {
+                         frames,
+                         &receiver,
+                         &stop,
++                        is_primary,
++                        &worker_gate,
+                     );
+                 })
+                 .map_err(|e| format!("start Engram reader: {e}"))?;
+             layers.push(Layer {
+                 staging,
+                 cancelled,
++                gate: gate.clone(),
+                 sender: Some(sender),
+                 worker: Some(worker),
+                 state: Mutex::new(std::array::from_fn(|_| State::default())),
+@@ -1065,6 +1167,7 @@ impl Transfers {
+     pub fn cancel(&self) {
+         for layer in &self.binding.shared.layers {
+             layer.cancelled.store(true, Ordering::Release);
++            layer.gate.cancel();
+         }
+     }
+     pub fn drain(&self) -> Result<()> {
+@@ -1640,7 +1743,7 @@ mod tests {
+                 },
+             ];
+             let handle = scope.spawn(move || {
+-                run_reader_worker(&mut worker_reader, planes, 2, 2, frames, &receiver, stop_ref);
++                let test_gate = PriorityGate::new(); run_reader_worker(&mut worker_reader, planes, 2, 2, frames, &receiver, stop_ref, true, &test_gate);
+             });
+             handle.join().unwrap();
+         });
+diff --git a/helios/src/engram/cache.rs b/helios/src/engram/cache.rs
+index adb9e4e..1f7aca0 100644
+--- a/helios/src/engram/cache.rs
++++ b/helios/src/engram/cache.rs
+@@ -193,16 +193,37 @@ impl RowCache {
+             && self.clock.saturating_sub(entry.accessed & CLOCK_MASK) < self.entries.len() as u64
+     }
+ 
+-    pub fn get(&mut self, id: i64) -> Option<&[u8]> {
++    #[inline]
++    pub fn probe_readonly(&self, id: i64) -> (u64, Option<usize>) {
+         let hash = row_hash(id);
++        (hash, self.find_slot_with_hash(id, hash))
++    }
++
++    #[inline]
++    pub fn commit_probe(&mut self, hash: u64, slot: Option<usize>) -> Option<&[u8]> {
+         self.frequency.observe_hash(hash);
+-        let slot = self.find_slot_with_hash(id, hash)?;
++        let slot = slot?;
+         let now = self.tick();
+         // Consuming a row clears any advisory pin so normal frequency/recency rules manage it.
+         self.entries[slot].accessed = now;
+         Some(&self.payload[slot * self.row_bytes..(slot + 1) * self.row_bytes])
+     }
+ 
++    #[inline]
++    pub fn prefetch(&self, id: i64) {
++        let hash = row_hash(id);
++        let (primary, secondary) = self.candidate_sets_from_hash(hash);
++        super::reader::prefetch_read(self.entries[primary.start..].as_ptr().cast::<u8>());
++        if let Some(sec) = secondary {
++            super::reader::prefetch_read(self.entries[sec.start..].as_ptr().cast::<u8>());
++        }
++    }
++
++    pub fn get(&mut self, id: i64) -> Option<&[u8]> {
++        let (hash, slot) = self.probe_readonly(id);
++        self.commit_probe(hash, slot)
++    }
++
+     /// Protect an already-resident row against eviction until consumed or one cache turnover passes.
+     pub fn pin_if_present(&mut self, id: i64) -> bool {
+         let hash = row_hash(id);
+diff --git a/helios/src/engram/reader.rs b/helios/src/engram/reader.rs
+index 6f31a30..23d978c 100644
+--- a/helios/src/engram/reader.rs
++++ b/helios/src/engram/reader.rs
+@@ -32,7 +32,7 @@ const LOAD_CHUNK: usize = 4 << 20;
+ const LOAD_READERS: usize = 4;
+ const PARALLEL_GATHER_MIN_ROWS: usize = 2048;
+ const MAX_GATHER_THREADS: usize = 16;
+-const PREFETCH_DISTANCE: usize = 8;
++const PREFETCH_DISTANCE: usize = 16;
+ 
+ /// Returns `(active_lanes, reads_per_lane)` when a read batch exceeds one lane's queue depth.
+ /// Each worker owns `DEPTH / lanes` slots, so fanning out once `reads > lane_depth` preserves
+@@ -618,6 +618,7 @@ struct UnixLane {
+     free_slots: Vec<u16>,
+     slot_read: Vec<usize>,
+     in_flight: usize,
++    wait_min: usize,
+     /// Set after a hard `io_uring_enter` failure or a panic inside `read`. A
+     /// broken lane is never reused, keeping unconsumed or kernel-held slots
+     /// quarantined until `ring` drops before `staging`.
+@@ -663,7 +664,16 @@ impl Drop for UnixLane {
+ impl UnixLane {
+     fn new(depth: usize, files: &[Arc<File>]) -> Result<Self> {
+         let staging = Aligned::new(depth * CHUNK)?;
+-        let ring = IoUring::new(depth as u32).map_err(|e| format!("Engram io_uring: {e}"))?;
++        let use_coop = std::env::var("FLARE_ENGRAM_IO_COOP").ok().as_deref() == Some("1");
++        let ring = if use_coop {
++            IoUring::builder()
++                .setup_coop_taskrun()
++                .build(depth as u32)
++                .or_else(|_| IoUring::new(depth as u32))
++        } else {
++            IoUring::new(depth as u32)
++        }
++        .map_err(|e| format!("Engram io_uring: {e}"))?;
+         let buffers: Vec<_> = (0..depth)
+             .map(|i| libc::iovec {
+                 iov_base: staging.at(i).cast(),
+@@ -684,6 +694,11 @@ impl UnixLane {
+             free_slots: (0..depth as u16).rev().collect(),
+             slot_read: vec![0; depth],
+             in_flight: 0,
++            wait_min: std::env::var("FLARE_ENGRAM_IO_WAIT_MIN")
++                .ok()
++                .and_then(|v| v.parse::<usize>().ok())
++                .filter(|&w| (1..=64).contains(&w))
++                .unwrap_or(1),
+             broken: None,
+         })
+     }
+@@ -809,7 +824,12 @@ impl UnixLane {
+             if self.in_flight == 0 {
+                 break;
+             }
+-            let result = self.ring.submit_and_wait(1);
++            let min_complete = if failure.is_none() && next_read < reads.len() && self.in_flight > self.wait_min {
++                self.wait_min.min(self.in_flight / 2).max(1)
++            } else {
++                1
++            };
++            let result = self.ring.submit_and_wait(min_complete);
+             let after_wait = Instant::now();
+             timing.wait += after_wait.duration_since(now).as_nanos() as u64;
+             match result {
+@@ -882,6 +902,7 @@ pub(crate) struct DiskReader {
+     #[cfg(unix)]
+     _files: Vec<Arc<File>>,
+     fragments: Vec<Fragment>,
++    frag_scratch: Vec<Fragment>,
+     reads: Vec<Read>,
+     resident_scales: Option<Resident>,
+     stats: Arc<Stats>,
+@@ -922,6 +943,11 @@ impl DiskReader {
+         }
+         #[cfg(unix)]
+         let lanes = {
++            let total_depth = std::env::var("FLARE_ENGRAM_IO_DEPTH")
++                .ok()
++                .and_then(|v| v.parse::<usize>().ok())
++                .filter(|&d| matches!(d, 128 | 256 | 512 | 1024 | 2048))
++                .unwrap_or(total_depth);
+             let depth = (total_depth / workers).max(1);
+             let mut lanes = Vec::with_capacity(workers);
+             for _ in 0..workers {
+@@ -939,6 +965,7 @@ impl DiskReader {
+             #[cfg(unix)]
+             _files: files.to_vec(),
+             fragments: Vec::new(),
++            frag_scratch: Vec::new(),
+             reads: Vec::new(),
+             resident_scales: None,
+             stats,
+@@ -946,6 +973,21 @@ impl DiskReader {
+     }
+ 
+     pub fn gather(&mut self, planes: &Planes, ids: &[i64], output: &mut [u8]) -> Result<()> {
++        let max_lanes = if ids.len() <= 60_000 {
++            self.lanes.len().min(4)
++        } else {
++            self.lanes.len()
++        };
++        self.gather_with_lanes(planes, ids, output, max_lanes)
++    }
++
++    pub fn gather_with_lanes(
++        &mut self,
++        planes: &Planes,
++        ids: &[i64],
++        output: &mut [u8],
++        max_lanes: usize,
++    ) -> Result<()> {
+         let mut timing = DiskTimings {
+             stats: &self.stats,
+             plan: 0,
+@@ -988,7 +1030,7 @@ impl DiskReader {
+             }
+             base += ids.len() * plane.row_bytes;
+         }
+-        self.fragments.sort_unstable_by_key(|f| (f.file, f.source));
++        par_sort_fragments(&mut self.fragments, &mut self.frag_scratch);
+         self.reads.clear();
+         for (i, fragment) in self.fragments.iter().enumerate() {
+             let block = fragment.source / BLOCK as u64 * BLOCK as u64;
+@@ -1019,7 +1061,7 @@ impl DiskReader {
+                 address: output.as_mut_ptr() as usize,
+                 len: output.len(),
+             };
+-            if let Some((active_lanes, chunk)) = lane_fanout(self.reads.len(), self.lanes.len()) {
++            if let Some((active_lanes, chunk)) = lane_fanout(self.reads.len(), self.lanes.len().min(max_lanes.max(1))) {
+                 let fragments = &self.fragments;
+                 let stats = &self.stats;
+                 std::thread::scope(|scope| {
+@@ -1061,7 +1103,7 @@ impl DiskReader {
+ }
+ 
+ #[inline]
+-fn prefetch_read(ptr: *const u8) {
++pub(super) fn prefetch_read(ptr: *const u8) {
+     #[cfg(target_arch = "aarch64")]
+     unsafe {
+         std::arch::asm!(
+@@ -1078,6 +1120,129 @@ fn prefetch_read(ptr: *const u8) {
+     let _ = ptr;
+ }
+ 
++fn par_sort_requests(src: &mut Vec<(i64, usize)>, scratch: &mut Vec<(i64, usize)>) {
++    let n = src.len();
++    if n < PARALLEL_GATHER_MIN_ROWS {
++        src.sort_unstable_by_key(|&(id, _)| id);
++        return;
++    }
++    let (mut lo, mut hi) = (src[0].0, src[0].0);
++    for &(id, _) in src.iter() {
++        if id < lo { lo = id; }
++        if id > hi { hi = id; }
++    }
++    if lo == hi {
++        return;
++    }
++    let span = (hi as u64).wrapping_sub(lo as u64);
++    let shift = (64u32 - span.leading_zeros()).saturating_sub(3);
++    const B: usize = 8;
++    let mut counts = [0usize; B];
++    for &(id, _) in src.iter() {
++        let b = (((id as u64).wrapping_sub(lo as u64) >> shift) as usize).min(B - 1);
++        counts[b] += 1;
++    }
++    let mut offsets = [0usize; B];
++    let mut acc = 0usize;
++    for b in 0..B {
++        offsets[b] = acc;
++        acc += counts[b];
++    }
++    scratch.resize(n, (0, 0));
++    let mut cursors = offsets;
++    for &item in src.iter() {
++        let b = (((item.0 as u64).wrapping_sub(lo as u64) >> shift) as usize).min(B - 1);
++        scratch[cursors[b]] = item;
++        cursors[b] += 1;
++    }
++    std::thread::scope(|scope| {
++        let mut rest = &mut scratch[..n];
++        let mut first: Option<&mut [(i64, usize)]> = None;
++        for b in 0..B {
++            let (head, tail) = rest.split_at_mut(counts[b]);
++            rest = tail;
++            if b == 0 {
++                first = Some(head);
++            } else if head.len() > 1 {
++                scope.spawn(move || head.sort_unstable_by_key(|&(id, _)| id));
++            }
++        }
++        if let Some(sl) = first {
++            if sl.len() > 1 {
++                sl.sort_unstable_by_key(|&(id, _)| id);
++            }
++        }
++    });
++    std::mem::swap(src, scratch);
++}
++
++fn par_sort_fragments(src: &mut Vec<Fragment>, scratch: &mut Vec<Fragment>) {
++    let n = src.len();
++    if n < PARALLEL_GATHER_MIN_ROWS {
++        src.sort_unstable_by_key(|f| (f.file, f.source));
++        return;
++    }
++    let f0 = src[0].file;
++    let (mut lo, mut hi) = (src[0].source, src[0].source);
++    let mut single_file = true;
++    for f in src.iter() {
++        if f.file != f0 {
++            single_file = false;
++            break;
++        }
++        if f.source < lo { lo = f.source; }
++        if f.source > hi { hi = f.source; }
++    }
++    if !single_file {
++        src.sort_unstable_by_key(|f| (f.file, f.source));
++        return;
++    }
++    let span = hi - lo;
++    if span == 0 {
++        return;
++    }
++    let shift = (64u32 - span.leading_zeros()).saturating_sub(3);
++    const B: usize = 8;
++    let mut counts = [0usize; B];
++    for f in src.iter() {
++        let b = (((f.source - lo) >> shift) as usize).min(B - 1);
++        counts[b] += 1;
++    }
++    let mut offsets = [0usize; B];
++    let mut acc = 0usize;
++    for b in 0..B {
++        offsets[b] = acc;
++        acc += counts[b];
++    }
++    let dummy = src[0];
++    scratch.resize(n, dummy);
++    let mut cursors = offsets;
++    for &item in src.iter() {
++        let b = (((item.source - lo) >> shift) as usize).min(B - 1);
++        scratch[cursors[b]] = item;
++        cursors[b] += 1;
++    }
++    std::thread::scope(|scope| {
++        let mut rest = &mut scratch[..n];
++        let mut first: Option<&mut [Fragment]> = None;
++        for b in 0..B {
++            let (head, tail) = rest.split_at_mut(counts[b]);
++            rest = tail;
++            if b == 0 {
++                first = Some(head);
++            } else if head.len() > 1 {
++                scope.spawn(move || head.sort_unstable_by_key(|f| f.source));
++            }
++        }
++        if let Some(sl) = first {
++            if sl.len() > 1 {
++                sl.sort_unstable_by_key(|f| f.source);
++            }
++        }
++    });
++    std::mem::swap(src, scratch);
++}
++
+ fn gather_thread_count(work_items: usize) -> usize {
+     if work_items < PARALLEL_GATHER_MIN_ROWS {
+         return 1;
+@@ -1096,6 +1261,9 @@ struct CachedReader {
+     miss_ids: Vec<i64>,
+     miss_groups: Vec<(usize, usize)>,
+     hit_groups: Vec<(usize, usize, usize)>,
++    req_scratch: Vec<(i64, usize)>,
++    unique_groups: Vec<(i64, usize, usize)>,
++    probe_results: Vec<(u64, Option<usize>)>,
+     miss_output: Vec<u8>,
+     pending_commit: Option<[usize; 2]>,
+     max_rows: usize,
+@@ -1173,10 +1341,12 @@ impl CachedReader {
+         let row_bytes = planes.row_bytes();
+         let workspace = max_rows
+             .checked_mul(
+-                size_of::<(i64, usize)>()
++                size_of::<(i64, usize)>() * 2
+                     + size_of::<i64>()
+                     + size_of::<(usize, usize)>()
+                     + size_of::<(usize, usize, usize)>()
++                    + size_of::<(i64, usize, usize)>()
++                    + size_of::<(u64, Option<usize>)>()
+                     + row_bytes,
+             )
+             .and_then(|n| n.checked_add(size_of::<Self>()))
+@@ -1200,10 +1370,16 @@ impl CachedReader {
+         let mut miss_ids = allocated(max_rows, 0i64)?;
+         let mut miss_groups = allocated(max_rows, (0usize, 0usize))?;
+         let mut hit_groups = allocated(max_rows, (0usize, 0usize, 0usize))?;
++        let mut req_scratch = allocated(max_rows, (0i64, 0usize))?;
++        let mut unique_groups = allocated(max_rows, (0i64, 0usize, 0usize))?;
++        let mut probe_results = allocated(max_rows, (0u64, None))?;
+         requests.clear();
+         miss_ids.clear();
+         miss_groups.clear();
+         hit_groups.clear();
++        req_scratch.clear();
++        unique_groups.clear();
++        probe_results.clear();
+         let miss_output = allocated(max_rows * row_bytes, 0u8)?;
+         let cache = RowCache::new(
+             payload_budget,
+@@ -1224,6 +1400,9 @@ impl CachedReader {
+             miss_ids,
+             miss_groups,
+             hit_groups,
++            req_scratch,
++            unique_groups,
++            probe_results,
+             miss_output,
+             pending_commit: None,
+             max_rows,
+@@ -1264,21 +1443,81 @@ impl CachedReader {
+                 self.requests.push((id, row));
+             }
+         }
+-        self.requests.sort_unstable_by_key(|&(id, _)| id);
+-        let mut begin = 0;
+-        let mut hits = 0;
+-        while begin < self.requests.len() {
+-            let id = self.requests[begin].0;
+-            let end = begin + self.requests[begin..].partition_point(|&(next, _)| next == id);
+-            if let Some(payload) = self.cache.get(id) {
+-                hits += 1;
+-                self.hit_groups
+-                    .push((payload.as_ptr() as usize, begin, end));
++        par_sort_requests(&mut self.requests, &mut self.req_scratch);
++        let mut hits = 0u64;
++        if self.requests.len() >= PARALLEL_GATHER_MIN_ROWS {
++            self.unique_groups.clear();
++            let mut begin = 0;
++            while begin < self.requests.len() {
++                let id = self.requests[begin].0;
++                let mut end = begin + 1;
++                while end < self.requests.len() && self.requests[end].0 == id {
++                    end += 1;
++                }
++                self.unique_groups.push((id, begin, end));
++                begin = end;
++            }
++            let n_unique = self.unique_groups.len();
++            self.probe_results.resize(n_unique, (0u64, None));
++            let threads = gather_thread_count(n_unique).min(8);
++            let cache_ref = &self.cache;
++            let unique_slice = &self.unique_groups[..n_unique];
++            let probe_slice = &mut self.probe_results[..n_unique];
++            if threads <= 1 {
++                for (i, &(id, _, _)) in unique_slice.iter().enumerate() {
++                    if let Some(&(ahead, _, _)) = unique_slice.get(i + 16) {
++                        cache_ref.prefetch(ahead);
++                    }
++                    probe_slice[i] = cache_ref.probe_readonly(id);
++                }
+             } else {
+-                self.miss_ids.push(id);
+-                self.miss_groups.push((begin, end));
++                let chunk = n_unique.div_ceil(threads);
++                std::thread::scope(|scope| {
++                    let probe_part = |u_part: &[(i64, usize, usize)], p_part: &mut [(u64, Option<usize>)]| {
++                        for (i, &(id, _, _)) in u_part.iter().enumerate() {
++                            if let Some(&(ahead, _, _)) = u_part.get(i + 16) {
++                                cache_ref.prefetch(ahead);
++                            }
++                            p_part[i] = cache_ref.probe_readonly(id);
++                        }
++                    };
++                    let mut u_parts = unique_slice.chunks(chunk);
++                    let mut p_parts = probe_slice.chunks_mut(chunk);
++                    let first_u = u_parts.next().unwrap_or(&[]);
++                    let first_p = p_parts.next().unwrap_or(&mut []);
++                    for (up, pp) in u_parts.zip(p_parts) {
++                        scope.spawn(move || probe_part(up, pp));
++                    }
++                    probe_part(first_u, first_p);
++                });
++            }
++            for i in 0..n_unique {
++                let (id, begin, end) = self.unique_groups[i];
++                let (hash, slot) = self.probe_results[i];
++                if let Some(payload) = self.cache.commit_probe(hash, slot) {
++                    hits += 1;
++                    self.hit_groups
++                        .push((payload.as_ptr() as usize, begin, end));
++                } else {
++                    self.miss_ids.push(id);
++                    self.miss_groups.push((begin, end));
++                }
++            }
++        } else {
++            let mut begin = 0;
++            while begin < self.requests.len() {
++                let id = self.requests[begin].0;
++                let end = begin + self.requests[begin..].partition_point(|&(next, _)| next == id);
++                if let Some(payload) = self.cache.get(id) {
++                    hits += 1;
++                    self.hit_groups
++                        .push((payload.as_ptr() as usize, begin, end));
++                } else {
++                    self.miss_ids.push(id);
++                    self.miss_groups.push((begin, end));
++                }
++                begin = end;
+             }
+-            begin = end;
+         }
+         copy_cached_hits(
+             &self.hit_groups,
+@@ -1305,17 +1544,61 @@ impl CachedReader {
+             self.clear_pending_commit();
+             return Err(error);
+         }
+-        for (index, &(begin, end)) in self.miss_groups.iter().enumerate() {
+-            let w = &self.miss_output[index * weights..(index + 1) * weights];
+-            let s = &self.miss_output
+-                [count * weights + index * scales..count * weights + (index + 1) * scales];
+-            for &(_, row) in &self.requests[begin..end] {
+-                output[row * weights..(row + 1) * weights].copy_from_slice(w);
+-                if scales > 0 {
+-                    output[scale_base + row * scales..scale_base + (row + 1) * scales]
+-                        .copy_from_slice(s);
++        let threads = gather_thread_count(count).min(8);
++        if threads <= 1 {
++            for (index, &(begin, end)) in self.miss_groups.iter().enumerate() {
++                let w = &self.miss_output[index * weights..(index + 1) * weights];
++                let s = &self.miss_output
++                    [count * weights + index * scales..count * weights + (index + 1) * scales];
++                for &(_, row) in &self.requests[begin..end] {
++                    output[row * weights..(row + 1) * weights].copy_from_slice(w);
++                    if scales > 0 {
++                        output[scale_base + row * scales..scale_base + (row + 1) * scales]
++                            .copy_from_slice(s);
++                    }
+                 }
+             }
++        } else {
++            let output_base = output.as_mut_ptr() as usize;
++            let miss_out = &self.miss_output[..count * (weights + scales)];
++            let requests = &self.requests;
++            let chunk = self.miss_groups.len().div_ceil(threads);
++            std::thread::scope(|scope| {
++                let scatter_part = |start_idx: usize, groups: &[(usize, usize)]| {
++                    for (offset, &(begin, end)) in groups.iter().enumerate() {
++                        let index = start_idx + offset;
++                        let w = &miss_out[index * weights..(index + 1) * weights];
++                        let s = &miss_out
++                            [count * weights + index * scales..count * weights + (index + 1) * scales];
++                        for &(_, row) in &requests[begin..end] {
++                            // SAFETY: Each request group owns a disjoint set of target rows.
++                            unsafe {
++                                std::ptr::copy_nonoverlapping(
++                                    w.as_ptr(),
++                                    (output_base + row * weights) as *mut u8,
++                                    weights,
++                                );
++                                if scales > 0 {
++                                    std::ptr::copy_nonoverlapping(
++                                        s.as_ptr(),
++                                        (output_base + scale_base + row * scales) as *mut u8,
++                                        scales,
++                                    );
++                                }
++                            }
++                        }
++                    }
++                };
++                let mut parts = self.miss_groups.chunks(chunk).enumerate();
++                let first = parts.next();
++                for (part_idx, groups) in parts {
++                    let start_idx = part_idx * chunk;
++                    scope.spawn(move || scatter_part(start_idx, groups));
++                }
++                if let Some((part_idx, groups)) = first {
++                    scatter_part(part_idx * chunk, groups);
++                }
++            });
+         }
+         self.pending_commit = Some([weights, scales]);
+         Ok(true)
+@@ -1335,6 +1618,9 @@ impl CachedReader {
+         let mut added = 0u64;
+         let mut evicted = 0u64;
+         for (index, &id) in self.miss_ids.iter().enumerate() {
++            if let Some(&ahead_id) = self.miss_ids.get(index + 24) {
++                self.cache.prefetch(ahead_id);
++            }
+             let w = &self.miss_output[index * weights..(index + 1) * weights];
+             let s = &self.miss_output
+                 [count * weights + index * scales..count * weights + (index + 1) * scales];
+@@ -1374,6 +1660,9 @@ impl CachedReader {
+             self.miss_ids.dedup();
+             let mut misses = 0usize;
+             for index in 0..self.miss_ids.len() {
++                if let Some(&ahead_id) = self.miss_ids.get(index + 24) {
++                    self.cache.prefetch(ahead_id);
++                }
+                 let id = self.miss_ids[index];
+                 if !self.cache.pin_if_present(id) {
+                     self.miss_ids[misses] = id;
+@@ -1385,10 +1674,16 @@ impl CachedReader {
+                 continue;
+             }
+             let count = self.miss_ids.len();
+-            if let Err(error) = self.disk.gather(
++            let warm_lanes = std::env::var("FLARE_ENGRAM_WARM_LANES")
++                .ok()
++                .and_then(|v| v.parse::<usize>().ok())
++                .filter(|&w| (1..=8).contains(&w))
++                .unwrap_or(8);
++            if let Err(error) = self.disk.gather_with_lanes(
+                 planes,
+                 &self.miss_ids,
+                 &mut self.miss_output[..count * (weights + scales)],
++                warm_lanes,
+             ) {
+                 self.miss_ids.clear();
+                 return Err(error);
+@@ -1396,6 +1691,9 @@ impl CachedReader {
+             let mut added = 0u64;
+             let mut evicted = 0u64;
+             for (index, &id) in self.miss_ids.iter().enumerate() {
++                if let Some(&ahead_id) = self.miss_ids.get(index + 24) {
++                    self.cache.prefetch(ahead_id);
++                }
+                 let w = &self.miss_output[index * weights..(index + 1) * weights];
+                 let s = &self.miss_output
+                     [count * weights + index * scales..count * weights + (index + 1) * scales];
+diff --git a/helios/src/server/inference.rs b/helios/src/server/inference.rs
+index 267d535..ad47488 100644
+--- a/helios/src/server/inference.rs
++++ b/helios/src/server/inference.rs
+@@ -389,9 +389,16 @@ pub fn template_messages(
+     if let Some(start) = assistant_start {
+         order_tool_result_batch(&mut out[start..]);
+     }
+-    if tool_choice == ToolChoice::Required {
+-        let instruction = "You must call at least one of the provided tools in your next response. Choose the appropriate tool and arguments.";
+-        append_system_instruction(&mut out, instruction)?;
++    match &tool_choice {
++        ToolChoice::Required => {
++            let instruction = "You must call at least one of the provided tools in your next response. Choose the appropriate tool and arguments.";
++            append_system_instruction(&mut out, instruction)?;
++        }
++        ToolChoice::Named(name) => {
++            let instruction = format!("You must call the `{name}` tool in your next response. Choose the appropriate arguments for `{name}`.");
++            append_system_instruction(&mut out, &instruction)?;
++        }
++        _ => {}
+     }
+     Ok(out)
+ }

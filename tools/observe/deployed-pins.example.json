@@ -1,0 +1,18 @@
+{
+  "release": "v2.0.0",
+  "updated_at": "2026-12-08",
+  "cluster_profile": {
+    "hardware": "4x NVIDIA DGX Spark (GB10 / SM121, 48 SM/GPU, 128 GiB UMA)",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC closed ring (--roce-ring)",
+    "model": "DeepSeek-V4.1-Flash-1017 (TP4, 16K chunk, 22 GiB disk Engram, MTP drafts=7, 100G NVMe prefix cache)",
+    "site_patches": [
+      "patches/v2/01-engram-zero-alloc-prio-gate.patch",
+      "patches/v2/02-tool-choice-named.patch"
+    ]
+  },
+  "deployed_commits": {
+    "NVIDIA/hyperflare-inference": "60f01cb276c7ddaba8087793cd1f1c4dd4b84e6a",
+    "local-inference-lab/flashinfer": "36048656e1ba94e32ddc4fb8c7d52a1a678da2e2",
+    "local-inference-lab/hyperflare-recipes": "e7b4549d50f5659943984bfd8c52559b7cdeb907"
+  }
+}

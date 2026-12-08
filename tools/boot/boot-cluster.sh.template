@@ -1,77 +1,130 @@
 #!/usr/bin/env bash
-# boot-cluster.sh.template — 现役 boot 命令模板（脱敏变量化 + 护栏内建）。
-# 源：20261106-upstream-rebase-2/boot-rebase-972e28e4.sh（2026-11-07 审计：原件无明文凭据，
-# 仅主机名/路径/集群名三处站点值；原件 SHA 见源集群收据 BOOT_SHA256 前缀 5b2b577e）。
+# boot-cluster.sh.template — Hyperflare v2.0.0 四节点 systemd 启停控制模板（护栏内建）。
 #
-# 用法：在 node1 上执行（建议经 pilot stage 8 调用）。前置：preseed-cache.sh 已跑、
-#       promote-pkg.sh 已把包提到 $TP4F_NODE_WORKROOT/package-current/。
-# 护栏（本模板内建，缺一拒绝执行）：
-#   G1 runtime/包存在性 + SHA256 断言（比对 deploy/state.json 记录的【本集群自建】SHA）
-#   G2 MemAvailable ≥ 30 GiB 等待门（KV 公式前提；「停服后 15s 就起服」是 KV 散布根因）
-#   G3 orbit.toml 备份（持久启动会重写它——源集群实录坑）
-#   G4 prefix-cache-disk 前提检查（v1.1.0 生产配置）：io_uring 可用 + 路径在本地盘
-#       三旗标语义/容量选择见 docs/50 §prefix-cache-disk；回滚=删三旗标原 argv 重启
+# 用法：在 node1（或带 SSH 跳板的控制机）执行：
+#   bash tools/boot/boot-cluster.sh.template start    # 预检护栏 → 安装/同步 units → 拉起 4 秩 + MemGuard
+#   bash tools/boot/boot-cluster.sh.template stop     # 整组优雅停止（触发 90s 前缀缓存刷盘）
+#   bash tools/boot/boot-cluster.sh.template status   # 查看 4 节点服务态 / MemAvailable / GPU PID
+#
+# 内建护栏（缺一拒绝执行）：
+#   G1 二进制与核心存在性 + 本集群自建 SHA256 断言（deploy/state.json）
+#   G2 四机 MemAvailable >= 30 GiB 等待门 + 零残留 GPU 进程断言
+#   G3 systemd loginctl Linger=yes 校验（保障用户会话退出后持久保活）
+#   G4 prefix-cache-disk 前提检查：io_uring_disabled == 0 且落盘目录在本地 NVMe
 set -euo pipefail
+
+ACTION="${1:-start}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"                 # tools/boot/ → 仓库根
+ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/lib/site.sh"
+# shellcheck source=../../config/recipe.env
+source "$ROOT/config/recipe.env"
 
-BIN="$TP4F_NODE_WORKROOT/dist-current/flare"
-PKG_PRIMARY="$TP4F_NODE_WORKROOT/package-current/model.safetensors"
+V2="$TP4F_V2_ROOT"
+CORE_NAME="${TP4F_CORE_NAME:-$PACKAGE_NAME}"
+BIN="$V2/bin/flare"
+CORE_ENTRY="$V2/cores/models/$CORE_MODEL_SLUG/$CORE_NAME/model.safetensors"
 STATE="$ROOT/deploy/state.json"
-NODE1_HOST="${TP4F_NODE1_HOSTNAME:?site.env 需补 NODE1_HOSTNAME（node1 的 SSH 主机名）}"
 
-# ---- G1 存在性 + SHA 断言（对齐本集群自建收据，非源集群锚）----
-for f in "$BIN" "$PKG_PRIMARY"; do
-  [[ -f "$f" ]] || { echo "BOOT-REFUSED: 缺文件 $f（先跑 promote-pkg.sh / build_runtime）" >&2; exit 2; }
-done
-if [[ -f "$STATE" ]] && command -v python3 >/dev/null; then
-  EXPECT="$(python3 -c "import json;print(json.load(open('$STATE',encoding='utf-8')).get('selfBuiltRuntimeSHA256',''))" 2>/dev/null || true)"
-  if [[ -n "$EXPECT" ]]; then
-    ACTUAL="$(sha256sum "$BIN" | cut -d' ' -f1)"
-    [[ "$ACTUAL" == "$EXPECT" ]] || { echo "BOOT-REFUSED: runtime SHA 与本集群记录不符（act=${ACTUAL:0:16} exp=${EXPECT:0:16}）——重跑构建或更新 state.json" >&2; exit 2; }
+SVC="hyperflare-tp4.service"
+GRD="hyperflare-tp4-memguard.service"
+
+read -r -a NODE_ARR <<< "$TP4F_NODES"
+if [[ "${#NODE_ARR[@]}" -ne 4 ]]; then
+  echo "BOOT-REFUSED: NODES 必须为 4 个节点" >&2
+  exit 2
+fi
+
+do_status() {
+  for rank in 0 1 2 3; do
+    h="${NODE_ARR[$rank]}"
+    ssh "$h" "
+      svc=\$(systemctl --user is-active $SVC 2>/dev/null || true)
+      grd=\$(systemctl --user is-active $GRD 2>/dev/null || true)
+      mem=\$(awk '/^MemAvailable:/{printf \"%.2fGiB\", \$2/1048576}' /proc/meminfo)
+      gpu=\$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | paste -sd, - || echo '-')
+      printf 'rank %d (%s): svc=%s guard=%s mem=%s gpu=%s\n' '$rank' '$h' \"\$svc\" \"\$grd\" \"\$mem\" \"\${gpu:-none}\"
+    "
+  done
+}
+
+do_stop() {
+  echo "== 整组优雅停止 Hyperflare TP4（允许 90s 前缀缓存 drain）=="
+  for rank in 0 1 2 3; do
+    h="${NODE_ARR[$rank]}"
+    ssh "$h" "systemctl --user stop $GRD $SVC 2>/dev/null || true; systemctl --user reset-failed $GRD $SVC 2>/dev/null || true" &
+  done
+  wait
+  sleep 3
+  do_status
+}
+
+do_start() {
+  # ---- G1 存在性 + 本集群自建 SHA256 断言 ----
+  for f in "$BIN" "$CORE_ENTRY"; do
+    [[ -f "$f" ]] || { echo "BOOT-REFUSED: 缺文件 $f（先运行 build-hyperflare-runtime.sh 与 export-rank0.sh）" >&2; exit 2; }
+  done
+  if [[ -f "$STATE" ]] && command -v python3 >/dev/null; then
+    EXPECT="$(python3 -c "import json;print(json.load(open('$STATE',encoding='utf-8')).get('selfBuiltRuntimeSHA256',''))" 2>/dev/null || true)"
+    if [[ -n "$EXPECT" ]]; then
+      ACTUAL="$(sha256sum "$BIN" | awk '{print $1}')"
+      [[ "$ACTUAL" == "$EXPECT" ]] || {
+        echo "BOOT-REFUSED: flare SHA256 与本集群 state.json 不符（act=${ACTUAL:0:16} exp=${EXPECT:0:16}）" >&2
+        exit 2
+      }
+    fi
   fi
-fi
 
-# ---- G2 MemAvailable 等待门 ----
-AVAIL_KIB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-NEED_KIB=$((30 * 1024 * 1024))
-if [[ "$AVAIL_KIB" -lt "$NEED_KIB" ]]; then
-  echo "BOOT-REFUSED: MemAvailable $((AVAIL_KIB/1024/1024)) GiB < 30 GiB（内存红线：UMA 下 OOM=整机断电级。先停旧组/查占用，见 docs/70 §70.5.3）" >&2
-  exit 2
-fi
+  # ---- G2/G3/G4 四节点前置护栏 ----
+  for rank in 0 1 2 3; do
+    h="${NODE_ARR[$rank]}"
+    ssh "$h" "
+      set -euo pipefail
+      avail_kib=\$(awk '/^MemAvailable:/{print \$2}' /proc/meminfo)
+      if (( avail_kib < $KV_MEM_GATE_GIB * 1048576 )); then
+        echo 'BOOT-REFUSED [$h]: MemAvailable < ${KV_MEM_GATE_GIB}GiB（UMA 内存红线）' >&2
+        exit 2
+      fi
+      gpu_cnt=\$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | awk '/^[0-9]+$/{n++} END{print n+0}')
+      if (( gpu_cnt > 0 )); then
+        echo 'BOOT-REFUSED [$h]: GPU 存在残留进程（请先执行 stop 整组停净）' >&2
+        exit 2
+      fi
+      linger=\$(loginctl show-user '$TP4F_SSH_USER' -p Linger --value 2>/dev/null || echo no)
+      if [[ \"\$linger\" != 'yes' ]]; then
+        echo 'BOOT-REFUSED [$h]: 用户 $TP4F_SSH_USER 未开启 Linger（请运行 sudo loginctl enable-linger $TP4F_SSH_USER）' >&2
+        exit 2
+      fi
+      iou=\$(cat /proc/sys/kernel/io_uring_disabled 2>/dev/null || echo 1)
+      if [[ \"\$iou\" != '0' ]]; then
+        echo 'BOOT-REFUSED [$h]: io_uring 不可用（io_uring_disabled='\$iou'）——prefix-cache-disk 硬前提' >&2
+        exit 2
+      fi
+      pc_fs=\$(df --output=source '$TP4F_NODE_WORKROOT' 2>/dev/null | tail -1)
+      if [[ \"\$pc_fs\" =~ beegfs|nfs|overlay ]] || [[ -z \"\$pc_fs\" ]]; then
+        echo 'BOOT-REFUSED [$h]: prefix-cache 所在文件系统疑似网络盘 ('\$pc_fs')——必须本地 NVMe' >&2
+        exit 2
+      fi
+    "
+  done
 
-# ---- G3 orbit.toml 备份（持久启动会重写）----
-ORBIT_TOML="$HOME/.config/flare/orbit.toml"
-if [[ -f "$ORBIT_TOML" ]]; then
-  cp -a "$ORBIT_TOML" "$ORBIT_TOML.bak.$(date +%Y%m%dT%H%M%S)"
-fi
+  # 渲染并安装四机 systemd user units
+  bash "$HERE/render-systemd-units.sh" --install
 
-# ---- G4 prefix-cache-disk 前提（v1.1.0 生产配置）----
-PREFIX_CACHE_DIR="${TP4F_PREFIX_CACHE_DIR:-$HOME/.cache/flare/prefix-cache/main}"
-IOU=$(cat /proc/sys/kernel/io_uring_disabled 2>/dev/null || echo 1)
-if [[ "$IOU" != "0" ]]; then
-  echo "BOOT-REFUSED: io_uring 不可用（io_uring_disabled=$IOU）——prefix-cache-disk 硬前提；处置见 docs/50" >&2
-  exit 2
-fi
-PC_FS=$(df --output=source "$TP4F_NODE_WORKROOT" 2>/dev/null | tail -1)
-if [[ "$PC_FS" =~ beegfs|nfs|overlay ]] || [[ -z "$PC_FS" ]]; then
-  echo "BOOT-REFUSED: prefix-cache 目录所在文件系统疑似网络 FS（$PC_FS）——O_DIRECT 直写必须本地 NVMe" >&2
-  exit 2
-fi
-mkdir -p "$PREFIX_CACHE_DIR"
+  echo "== 拉起 rank 0 (${NODE_ARR[0]}) =="
+  ssh "${NODE_ARR[0]}" "systemctl --user start $SVC $GRD"
+  sleep 2
+  echo "== 并行拉起 peer ranks 1..3 =="
+  for rank in 1 2 3; do
+    ssh "${NODE_ARR[$rank]}" "systemctl --user start $SVC $GRD" &
+  done
+  wait
+  echo "四机 Hyperflare TP4 + MemGuard 已拉起；请运行 bash tools/boot/wait_health.sh $TP4F_API_URL 等待就绪。"
+}
 
-exec "$BIN" orbit run "$NODE1_HOST:$PKG_PRIMARY" \
-  --cluster "$TP4F_ORBIT_CLUSTER" \
-  --name flare-tp4 \
-  --persistent --detach --gpus 0 \
-  --tensor-parallel 4 --roce-ring \
-  --max-concurrency 32 \
-  --mtp-draft-tokens 5 --mtp-adaptive-verification --mtp-adaptive-verification-alpha 0.75 \
-  --embedding-table-storage disk --embedding-table-resident-scales --embedding-table-cache-size 1GiB \
-  --prefix-cache-memory 0 \
-  --prefix-cache-disk "$PREFIX_CACHE_DIR" \
-  --prefix-cache-disk-limit "${TP4F_PREFIX_CACHE_LIMIT:-32GiB}" \
-  --host 0.0.0.0 --port "$TP4F_API_PORT" \
-  --served-model-name deepseek-v4.1-flash \
-  --executable "$BIN"
+case "$ACTION" in
+  start)  do_start ;;
+  stop)   do_stop ;;
+  status) do_status ;;
+  *) echo "用法: $0 {start|stop|status}" >&2; exit 2 ;;
+esac

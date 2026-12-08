@@ -35,11 +35,11 @@ URL="$TP4F_API_URL"
 EQGATE="$GATE_DIR/eqgate.py"
 # 黄金集缺省取 site.env GOLDEN_DIR；旧数据的 ct=null/缺 finish 必须另窗重新 capture，不得补造。
 GOLDEN="${GOLDEN_ARG:-$TP4F_GOLDEN_DIR/golden-crossboot.json}"
-RC_QE=0 RC_GSM=0 RC_REPEAT=0 RC_NEEDLE=0 RC_EQ=0 RC_ALIGN=0
+RC_QE=0 RC_GSM=0 RC_REPEAT=0 RC_NEEDLE=0 RC_EQ=0 RC_TOOL=0 RC_ALIGN=0
 
-if pgrep -f "qeval_runner\.py|gsm8k_runner\.py|needle_local\.py|needle_probe\.py|eqgate" >/dev/null 2>&1; then
+if pgrep -f "qeval_runner\.py|gsm8k_runner\.py|needle_local\.py|needle_probe\.py|eqgate|tool_gate\.py" >/dev/null 2>&1; then
   echo "REFUSED: 已有测量进程在跑，请先按 PID 停干净："
-  pgrep -af "qeval_runner\.py|gsm8k_runner\.py|needle_local\.py|needle_probe\.py|eqgate" || true
+  pgrep -af "qeval_runner\.py|gsm8k_runner\.py|needle_local\.py|needle_probe\.py|eqgate|tool_gate\.py" || true
   exit 3
 fi
 
@@ -97,8 +97,12 @@ python3 "$NEEDLE" --base "$URL" --model deepseek-v4.1-flash \
   --form r1 --sizes 600000 --depth 0.5 --seed needle-20261030 \
   --json-out "$OUT/needle600k-$LABEL.json" 2>&1 | tee "$OUT/needle.log" | tail -3 || RC_NEEDLE=$?
 
-echo "--- 5/5 非思考 temp0 逐字黄金门（V7-G2，2026-11-01 新增）---"
+echo "--- 5/6 非思考 temp0 逐字黄金门（V7-G2，2026-11-01 新增）---"
 python3 "$EQGATE" verify "$LABEL" --golden "$GOLDEN" 2>&1 | tee "$OUT/eqgate.log" || RC_EQ=$?
+
+echo "--- 6/6 工具调用与 ToolChoice::Named 严格门（v2.0.0 新增：20 场景 × T=0.0/0.3）---"
+python3 "$GATE_DIR/tool_gate.py" --base "$URL/v1" --models deepseek-v4.1-flash \
+  --temperatures 0.0,0.3 --out "$OUT/tool_gate-$LABEL.json" 2>&1 | tee "$OUT/tool_gate.log" || RC_TOOL=$?
 
 echo "--- 对齐判定（v2：配对 McNemar + 重复臂零分布）---"
 python3 "$V2/align.py" \
@@ -110,7 +114,7 @@ python3 "$V2/align.py" \
   --json-out "$OUT/align-$LABEL.json" 2>&1 | tee "$OUT/align.log" || RC_ALIGN=$?
 # 所有执行硬门及 align 均必须成功，不能被最后的 align=0 覆盖。
 RC=0
-for STAGE_RC in "$RC_QE" "$RC_GSM" "$RC_REPEAT" "$RC_NEEDLE" "$RC_EQ" "$RC_ALIGN"; do
+for STAGE_RC in "$RC_QE" "$RC_GSM" "$RC_REPEAT" "$RC_NEEDLE" "$RC_EQ" "$RC_TOOL" "$RC_ALIGN"; do
   if [[ "$STAGE_RC" -eq 2 ]]; then
     RC=2
   elif [[ "$STAGE_RC" -eq 3 && "$RC" -ne 2 ]]; then
@@ -119,7 +123,7 @@ for STAGE_RC in "$RC_QE" "$RC_GSM" "$RC_REPEAT" "$RC_NEEDLE" "$RC_EQ" "$RC_ALIGN
     RC=1
   fi
 done
-echo "硬门退出码: qeval=$RC_QE gsm8k=$RC_GSM repeat=$RC_REPEAT needle=$RC_NEEDLE eqgate=$RC_EQ align=$RC_ALIGN"
+echo "硬门退出码: qeval=$RC_QE gsm8k=$RC_GSM repeat=$RC_REPEAT needle=$RC_NEEDLE eqgate=$RC_EQ tool_gate=$RC_TOOL align=$RC_ALIGN"
 case "$RC" in
   0) VERDICT=ALIGNED ;;
   2) VERDICT=INPUT_INVALID ;;
