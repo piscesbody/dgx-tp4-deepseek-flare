@@ -292,3 +292,42 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
 - **处置**：统一到现役 pin 安装（git pin + `find_spec` 探测通过为准）；站点层 flashinfer 工具树（如 flashinfer-tip）与 venv 内 pin 分开放置，PYTHONPATH 顺序明确。
 - **预防**：换 pin = 新配方，走 [docs/80](80-versioning.md) 定版流程；pin 前进通常需重导出 + 浸泡（上游 #106 家族经验：pin 变更不便宜）。
 - 来源：源工单 flare-line REPORT-PHASE1（pin 1）、hardware-mesh REPORT（pin 2）、`config/recipe.env`（pin 3）。
+
+---
+
+## 70.7 v2.1.0 实战避坑、双模型切换与 32c 并发甜品区（2026-12-13）
+
+### 70.7.1 客户端报 `invalid DeepSeek tool arguments: tool argument names must be nonempty and unique`
+
+- **症状**：在 DSH / PI-AI 等严格校验工具参数的 Agent 客户端中，偶发某轮工具调用失败并报上述错误，点击“继续”可恢复。
+- **根因**：模型在复杂上下文下偶发在同一 DSML `<invoke>` 块内重复输出同名参数键或空键名，服务端原样透传给严格校验的客户端 JSON 解析器导致当轮失败。
+- **处置**：应用 `patches/v2.1/03-dsml-tool-args-dedup.patch`（`helios/src/output/dsml.rs`），服务端解析时自动跳过空键并按 last-key-wins 去重，仅在发生修改时重新序列化，零正常路径开销。
+
+### 70.7.2 上游 `#929` 重写 Engram 后 64K/128K Prefill 与高并发变慢
+
+- **症状**：升级到包含 `hyperflare-inference#929` 的版本后，环境变量明明设置了 `FLARE_ENGRAM_IO_DEPTH=1024`，但 64K/128K 冷 Prefill 与 C32 吞吐比预期低 3%–5%。
+- **根因**：`#929` 重写 `helios/src/engram/reader.rs` 时将 `const DEPTH: usize = 128` 硬编码（8 worker 分摊每 lane 仅 16 槽位），不再读取 `FLARE_ENGRAM_IO_DEPTH`。
+- **处置**：应用 `patches/v2.1/01-engram-io-depth-and-coop.patch` 恢复环境变量覆盖；实测 128K `wait_sum` 下降 40%，64K/128K Prefill 恢复至 `12.8K–13.0K tok/s`，`project-8k C=32` 达 `547.04 tok/s`。
+
+### 70.7.3 上游移除 `uv.lock` 与导出后签名密钥同步
+
+- **症状**：执行旧版 `uv sync --frozen` 报错找不到 `uv.lock`；或重导出核心后 peer 节点起服报签名/公钥不匹配。
+- **根因**：上游 `recipes#296` / `inference#943` 已移除 `uv.lock`；此外全新目录首次 `ignition export` 会自动生成新的 `development-publisher.json`。
+- **处置**：同步脚本改用 `uv sync --extra test || uv sync`；首次导出完成后务必将 rank 0 的 `config/development-publisher.json` `rsync` 到 rank 1–3 并核对四机 SHA256 与 `--dangerously-approve-key` 指纹一致。
+
+### 70.7.4 CX7 切换核心偶发 `invalid or duplicate core source channel`
+
+- **症状**：在同一 `--core-cache` 目录切换两个已缓存核心（如 Official ↔ MoonMath）时，偶发 rank 0 在 `Distribute rank cores over CX7` 末尾报 `invalid or duplicate core source channel`，peer 报 `failed to fill whole buffer`。
+- **处置**：确保四机旧进程完全退出并 `systemctl --user reset-failed` 后重新整组启动即可恢复（次轮热启动约 30–45 秒就绪）。
+
+### 70.7.5 同端口同模型名双版本热切（Official ↔ MoonMath）
+
+- **做法**：两套权重分别导出至同一 `cores/` 目录下不同核心 ID，启动时共享 `--served-model-name deepseek-v4.1-flash` 与 `--port 8100`，**唯一必须隔离的是 `--prefix-cache-disk`**（分别指向 `prefix-cache-official` 与 `prefix-cache-moonmath`，每节点各限 100G），切模型前先优雅停服等待 `drain=90s` 完成并核对四机 `MemAvailable >= 110 GiB`。这样所有下游 Agent 无需改任何 API 配置。
+
+### 70.7.6 32c 集群并发甜品区与 Agent 核心指标
+
+- **甜品区实测**（4×GB10 TP4 `--max-concurrency 32`）：
+  - **前台交互甜品区 `C = 2 ~ 4`**：单路 `47–82 tok/s`，总吞吐 `165–222 tok/s`（比 C1 翻倍且零卡顿）；
+  - **多子代理并行甜品区 `C = 4 ~ 8`**：单路 `33–55 tok/s`，总吞吐 `220–304 tok/s`；
+  - **后台批处理上限 `C = 16 ~ 32`**：总吞吐冲至 `355–547 tok/s`，但单路降至 `17–27 tok/s`，仅适合离线批处理/评测。
+- **日常 Agent 优先关注的测试指标**：① 长上下文冷 Prefill（32K–128K）+ 前缀缓存命中率（决定每轮 TTFT）；② `project-8k` `C=1 / C=4` 与 `local-code` `C=1 / C=4`（决定思考+改代码速度）；③ MTP 接受率（`tok/step`）；④ `tool_gate` 20/20 零脱轨与 `needle 600k` 稳定性。

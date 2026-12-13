@@ -1,10 +1,10 @@
 {
-  "version": "v2.0.0",
-  "releasedAt": "2026-12-08T19:02:00+08:00",
+  "version": "v2.1.0",
+  "releasedAt": "2026-12-13T22:30:00+08:00",
   "status": "FROZEN (tier C)",
-  "receipt": "releases/2026-12-08-v2-hyperflare-tp4/receipt.json",
-  "previous": "releases/2026-11-08-s1-prefix-cache-disk/receipt.json",
-  "tag": "v2.0.0",
-  "summaryZh": "Hyperflare TP4 架构升级定版：三仓同步最新上游（recipes 零补丁）+ 16K 闭环 ring_rsag_allreduce + canonical LCM + 22GiB 零分配 Engram + 100G NVMe 前缀盘缓（drain=90s）+ 4x systemd/MemGuard + ToolChoice::Named；官方 7/7 性能格全员 stable_gain（Prefill 8K/32K/128K = 9,969/12,004/12,010 tok/s，project-8k C1/C4/C16/C32 = 102.2/197.3/363.0/538.1 tok/s），7/7 质量门（含 tool_gate 20/20 x2）全绿。",
-  "summaryEn": "Hyperflare TP4 architecture upgrade: 3-repo upstream sync (0 recipe patches), 16K closed-ring ring_rsag_allreduce, canonical LCM, 22GiB zero-alloc Engram RowCache, 100G NVMe prefix cache (90s drain), 4x systemd + UMA MemGuard, ToolChoice::Named fix; 7/7 official GB10 cells stable_gain and 7/7 quality gates PASS."
+  "receipt": "releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json",
+  "previous": "releases/2026-12-08-v2-hyperflare-tp4/receipt.json",
+  "tag": "v2.1.0",
+  "summaryZh": "Hyperflare TP4 v2.1.0 定版：三仓同步 2026-12-13 + 11 个过审 PR + 新增 dsml.rs 工具参数去重补丁（根治客户端重复键报错）+ 恢复 #929 Engram 队列深度 1024 + 官方/MoonMath 同端口同模型名双版本热切；冷 Prefill 64K/128K 达 12,808/12,824 tok/s（峰 13,015），project-8k C32 达 547.04 tok/s（历史新高），GPU KV 增至 7.90M tokens，7/7 质量门（qeval 72/75、gsm8k 95.6%、needle 29.61s、tool_gate 20/20 x2）全绿。",
+  "summaryEn": "Hyperflare TP4 v2.1.0: 2026-12-13 3-repo sync + 11 ready-to-merge PRs, dsml.rs duplicate/empty tool-arg dedup fix, FLARE_ENGRAM_IO_DEPTH=1024 override on #929, dual Official/MoonMath hot-switch under same model ID & port; 64K/128K cold prefill 12,808/12,824 tok/s (peak 13,015), project-8k C32 547.04 tok/s, 7.90M GPU KV tokens, 7/7 quality gates PASS."
 }

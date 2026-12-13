@@ -2,54 +2,57 @@
 
 **4×DGX Spark（GB10）集群 · DeepSeek V4.1 Flash 1017 × Hyperflare TP4 · 完整复刻配方库**
 
-> **English quick look**: This repository replicates a production, frozen-baseline **Hyperflare v2 (`v2.0.0`)** deployment of **DeepSeek V4.1 Flash 1017** with 4-way tensor parallelism across four NVIDIA DGX Spark (GB10 / SM121) nodes over a switchless 4×200G ConnectX-7 RoCE closed ring (`--roce-ring`). It covers bare-metal prep (QSFP ring, 64KiB kernel, firmware, GPU clocks), 3-repo upstream build (`hyperflare-inference` + `flashinfer` + `hyperflare-recipes`, **0 recipe patches**, 2 minimal Rust patches), 16K closed-ring canonical LCM export, 4-node systemd + UMA MemGuard + 100G NVMe prefix cache deployment, reproducible quality gates (`qeval` 72/75, `gsm8k ×2` 95.2%/95.0%, `needle-600k` 33.14s exact token match, `eqgate_v2 ×3` 20/20, `tool_gate` 20/20 ×2), performance gates (**7/7 official GB10 cells `stable_gain: true`**, Prefill up to 12,096 tok/s, `project-8k` C1/C32 = 102.2 / 538.1 tok/s), and an upstream radar kit. Start at [docs/00-overview.md](docs/00-overview.md).
+> **English quick look**: This repository replicates a production, frozen-baseline **Hyperflare v2.1 (`v2.1.0`)** deployment of **DeepSeek V4.1 Flash 1017** with 4-way tensor parallelism across four NVIDIA DGX Spark (GB10 / SM121) nodes over a switchless 4×200G ConnectX-7 RoCE closed ring (`--roce-ring`). It covers bare-metal prep (QSFP ring, 64KiB kernel, firmware, GPU clocks), 3-repo upstream build (`hyperflare-inference` + `flashinfer` + `hyperflare-recipes` + 11 ready-to-merge PRs, **0 recipe/flashinfer patches**, 3 minimal Rust patches including `dsml.rs` tool-arg dedup & `#929` Engram depth=1024 override), 16K closed-ring canonical LCM export, dual-variant hot-switching (Official + MoonMath uncensored sharing the same model ID & `:8100` port with isolated 100G/node NVMe prefix caches), 4-node systemd + UMA MemGuard deployment, reproducible quality gates (`qeval` 72/75, `gsm8k ×2` 95.6%/95.6%, `needle-600k` 29.61s PASS, `eqgate_v2 ×3` 20/20, `tool_gate` 20/20 ×2), performance gates (**7/7 official GB10 cells `stable_gain: true`**, Cold Prefill up to **13,015 tok/s**, `project-8k` C32 = **547.04 tok/s**), and an upstream radar kit. Start at [docs/00-overview.md](docs/00-overview.md).
 
 ## 当前版本
 
 | | |
 |---|---|
-| **版本** | **v2.0.0**（Hyperflare TP4 架构升级定版，2026-12-08 生产转正；见 [CHANGELOG](CHANGELOG.md) 与 [收据](releases/CURRENT.json)） |
-| **上游三仓** | `NVIDIA/hyperflare-inference@60f01cb2` + `local-inference-lab/flashinfer@36048656` + `local-inference-lab/hyperflare-recipes@e7b4549d`（**recipes / flashinfer 零补丁**） |
-| **站点补丁** | 仅 2 件 Rust 补丁（`patches/v2/`）：① 零分配并行 Engram `RowCache` + Layer-1 `PriorityGate` + 自适应 `io_uring`；② `ToolChoice::Named` 强制工具调用修复 |
-| **runtime** | `80facb6a…f09406`（SHA256，源集群自建参考锚） |
-| **核心包** | `gb10-tp4-202612080912`（16K 闭环 `ring_rsag_allreduce=True` + canonical LCM MXFP4，常驻 `73.376 GiB/rank`，热缓存导出 ~24 分钟） |
-| **服务形态** | 4× `systemd` user units（`Restart=no` + `TimeoutStopSec=120`）+ UMA `MemGuard`（软 4GiB / 硬 2.5GiB）· 端口 8100 · `deepseek-v4.1-flash` · 单卡 GPU KV `6.2 GiB`（`7,401,600` tokens） |
-| **存储与缓存** | `22 GiB` 磁盘 Engram（8 workers，`FLARE_ENGRAM_*` 调优）+ 每节点 **`100G` 本地 NVMe 硬盘前缀缓存**（`--prefix-cache-drain-on-shutdown=90s`） |
+| **版本** | **v2.1.0**（Hyperflare TP4 Beta-v2 定版，2026-12-13 生产转正；见 [CHANGELOG](CHANGELOG.md) 与 [收据](releases/CURRENT.json)） |
+| **上游三仓** | `NVIDIA/hyperflare-inference@2b4676da` (+PR `#954,#953,#989,#992,#884,#969`) + `local-inference-lab/flashinfer@1d11f96b` (+PR `#355,#403,#455,#456`) + `local-inference-lab/hyperflare-recipes@1620b075` (+PR `#299`)（**recipes / flashinfer 零补丁**） |
+| **站点补丁** | 仅 3 件极简 Rust 补丁（`patches/v2.1/`）：① `#929` Engram `FLARE_ENGRAM_IO_DEPTH=1024` + `COOP_TASKRUN` 恢复；② `ToolChoice::Named` 强制工具调用修复；③ **`dsml.rs` 工具参数空键跳过与重复键去重**（根治 Agent 侧 `invalid DeepSeek tool arguments` 报错） |
+| **runtime** | `99423238…cf0370`（SHA256，源集群自建参考锚） |
+| **核心包（双版本热切）** | 官方版 `gb10-tp4-202612131154`（常驻在线） + 可选 MoonMath 无审核版 `gb10-tp4-202612131411`（同模型 ID `deepseek-v4.1-flash` 与同端口 `:8100`，各自独立 NVMe 前缀盘缓） |
+| **服务形态** | 4× `systemd` user units（`Restart=no` + `TimeoutStopSec=120`）+ UMA `MemGuard`（软 4GiB / 硬 2.5GiB）· 端口 8100 · 单卡 GPU KV **`7,895,040` tokens**（61,680 pages / 1,869 snapshots） |
+| **存储与缓存** | `22 GiB` 磁盘 Engram（8 workers，`FLARE_ENGRAM_IO_DEPTH=1024`）+ 每节点 **`100G` 本地 NVMe 硬盘前缀缓存**（`--prefix-cache-drain-on-shutdown=90s`） |
 | **平台底座** | 内核 `7.0.0-1019-nvidia-64k` · 驱动 `580.178.04` · CX7 `28.50.1002` · BIOS `0ACUM028` · GPU `300–2500 MHz` |
 
-## 定版成果（v2.0.0：2026-12-08 实测，收据见 [releases/2026-12-08-v2-hyperflare-tp4](releases/2026-12-08-v2-hyperflare-tp4/receipt.json)）
+## 定版成果（v2.1.0：2026-12-13 实测，收据见 [releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2](releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json)）
 
-### 质量门（7/7 PASS，证据见 [quality-align.json](releases/2026-12-08-v2-hyperflare-tp4/evidence/quality-align.json)）
+### 质量门（7/7 PASS，Official & MoonMath 双验）
 
-| 门 | 结果 | 说明 |
-|---|---|---|
-| `qeval`（75 题） | **72 / 75** | 与官方云基线（71/75）逐题一致率 **98.7%** |
-| `GSM8K ×2`（500 题配对） | **95.2% / 95.0%**（0 错误） | 配对 McNemar `p = 0.3593 / 0.3075`，复跑自检 `p = 1.0000` |
-| `needle 600k` | **PASS（33.14 s）** | `prompt_tokens = 394,714` 与官方云逐 token 严格相等 |
-| `eqgate_v2 ×3`（语义门） | **20/20 × 3（100.0%）** | 公网切换前后均三轮全过 |
-| `align.py` 对齐判定 | **ALIGNED** | 全子门通过，无不稳定 |
-| `tool_gate`（20 场景 × 2 温度） | **20/20 @ T=0.0 & T=0.3** | 覆盖单/并行/10 工具目录/嵌套 schema/多轮/`required`/`named`/`none`，**0 脱轨** |
-| 公网切换复验 | **43.4 s 就绪** | 权重加载仅 `6.2 s`；四机稳态 `MemAvailable = 9.63–10.81 GiB`，日志错误 `0/0/0/0` |
+| 门 | Official v2.1.0 | MoonMath v2.1.0（待命） | 说明 |
+|---|---|---|---|
+| `qeval`（75 题） | **72 / 75（Δ+1 超官方云）** | **71 / 75 (94.7%)** | math 14/14、reason 16/16、prose 5/5 |
+| `GSM8K ×2`（2×500 题） | **95.6% / 95.6%**（478/500，0 错） | — | 配对 McNemar `p = 0.6476 / 0.6636`，复跑 `p = 1.0000` |
+| `needle 600k` | **PASS（29.61 s，首次 <30s）** | **PASS（29.52 s）** | 600K 上下文检索 ~13.3K tok/s |
+| `eqgate_v2 ×3`（语义门） | **20/20 × 3（100.0%）** | **20/20 × 3（100.0%）** | 隔离与公网切换后均三轮全过 |
+| `align.py` 对齐判定 | **ALIGNED** | — | 与官方云基线对齐 |
+| `tool_gate`（20 场景 × 2 温度） | **20/20 @ T=0.0 & T=0.3** | **20/20 @ T=0.0 & T=0.3** | 0 脱轨 + 新增 `dsml.rs` 重复/空键去重防护 |
+| 公网切流复验 | **45.4 s 就绪**（热启动 `30.5 s`） | — | 60s `12/12` `/health=200`（max 63ms），四机 `MemAvailable = 9.81–10.63 GiB` |
 
-### 性能门（首次 **7/7 官方 GB10 对照格全员 `stable_gain: true`**，证据见 [perf-verdict.json](releases/2026-12-08-v2-hyperflare-tp4/evidence/perf-verdict.json)）
+### 性能门（**7/7 官方 GB10 格全员 `stable_gain: true`**）
 
-| 冷 Prefill（tok/s） | 2K | 8K | 32K | 64K | 128K | 较 v1.1.0 |
+| 冷 Prefill（tok/s） | 2K | 8K | 32K | 64K | 128K | 较 v2.0.0 |
 |---|---:|---:|---:|---:|---:|---|
-| **v2.0.0 实测** | **6,421.7** | **9,968.5** | **12,003.9** | **12,095.6** | **12,010.2** | **8K–128K 提速 +113%–+143%（均超官方双轨基准）** |
+| **v2.1.0 Official** | **6,385.6** | **10,187.2**（峰 10,419.9） | **12,583.9** | **12,807.8**（峰 **13,015.4**） | **12,823.5** | **32K–128K 再提速 +4.8% 至 +6.8%** |
+| **v2.1.0 MoonMath** | — | 10,006.9 | 12,428.7 | 12,827.2 | 12,739.9 | 与官方原版基本持平 |
 
-| Decode（tok/s） | C1 | C4 | C16 | C32 | 说明 |
-|---|---:|---:|---:|---:|---|
-| **`project-8k`（官方口径）** | **102.24** | **197.35** | **362.96** | **538.13** | 4/4 全超官方基准（+5.9% 至 +37.2%） |
-| **`local-code`** | 112.27 | — | **441.79** | — | 高并发领先对照基线 |
-| **`local-prose`** | 59.38 | — | **271.68** | — | MTP drafts=7 + 22GiB 零分配 Engram |
+| Decode（tok/s） | C1 | C2 | C4 | C8 | C16 | C32 | 说明 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`project-8k`（含思考）** | **94.92** | — | **187.30** | — | **354.64** | **547.04** | C32 刷新历史新高（109.2% 官方基准）；C1 较官方 74.5 快 +27.4% |
+| **`local-code`（非思考）** | **110.22** | **164.82** | **222.17** | **303.59** | **428.36** | — | 日常编码/Agent 交互甜品区 **`C=2..4`**（单路 `55–82 tok/s`） |
+| **`local-prose`** | — | — | — | — | **267.01** | — | MTP drafts=7 + 22GiB 磁盘 Engram |
 
-## v2.0.0 核心架构演进（相对 v1.1.0）
+> **32c 并发甜品区指南**：`--max-concurrency 32` 用于吸收突发与后台批处理（总吞吐最高 `547 tok/s`、单路 `17 tok/s`）。日常前台交互黄金甜品区是 **`C=2~4`**（单路 `47–82 tok/s`），多子代理并行（Swarm/Agent 协同）甜品区是 **`C=4~8`**（单路 `33–55 tok/s`）。详见 [docs/70 §70.7](docs/70-troubleshooting.md)。
 
-1. **三仓上游架构（`hyperflare-inference` + `flashinfer` + `hyperflare-recipes`）**：告别旧 `spark-local-inference` 单仓，原生集成 `flashinfer#175`（SM120 register-recycled MLA prefill）、`#246`（`nvfp4_decode_tc` 内联 CSF scale）、`#258/#259/#261`（SM121 同步与 RoCE barrier 共驻防挂死修复）与 `recipes#218`（canonical LCM MXFP4 布局），**recipes 零补丁**。
-2. **16K 闭环 `ring_rsag_allreduce` + MTP 7 草稿**：无交换机 4×200G ConnectX-7 单环直连配合 `tools/export/export_runner.py` 注入 `ring_rsag_allreduce=True`、`prefill-chunk-size=16384`、`budget=14`，冷 Prefill 从 ~5,000 tok/s 跃升至 **12,000+ tok/s**。
-3. **仅保留 2 件极简 Rust 补丁（`patches/v2/`）**：零分配并行 Engram `RowCache` + Layer-1 `PriorityGate` + 自适应 `io_uring` lane/batch（`01-*.patch`），以及 `ToolChoice::Named` 强制工具调用修复（`02-*.patch`）。
-4. **4× `systemd` user units + UMA `MemGuard` + 100G NVMe 前缀缓存**：告别 `orbit` 持久配置漂移，四机统一 `Restart=no`（严防单秩自启污染环网）、`TimeoutStopSec=120` 配合 `--prefix-cache-drain-on-shutdown=90s` 优雅刷盘；独立 `prod_memguard.sh`（软 4GiB / 硬 2.5GiB `SIGKILL`）守住 GB10 UMA 内存红线。
-5. **上游版本雷达（`tools/observe/upstream_radar.py`）**：纯 Python 标准库定时巡检三仓更新、过滤无关模型/架构噪音，配合本地 API 做到绿灯静默、红灯精准推送升级窗口与代价判断（详见 [docs/85-upstream-radar.md](docs/85-upstream-radar.md)）。
+## v2.1.0 核心升级与实测避坑（相对 v2.0.0）
+
+1. **根治 Agent 重复工具参数键崩溃（`patches/v2.1/03-dsml-tool-args-dedup.patch`）**：部分客户端（如 DSH / PI-AI）遇到模型偶发输出重复或空参数键时会直接报错 `invalid DeepSeek tool arguments: tool argument names must be nonempty and unique`；该补丁在服务端 DSML 解析层按 last-key-wins 自动去重并跳过空键，彻底消除中断。
+2. **修复上游 `#929` Engram 队列深度硬编码回退（`patches/v2.1/01-engram-io-depth-and-coop.patch`）**：上游 `#929` 重写 Engram reader 时硬编码了 `const DEPTH: usize = 128`（8 worker 分摊每 lane 仅 16 槽位），覆盖了 `FLARE_ENGRAM_IO_DEPTH=1024`。打回 5 行环境变量覆盖补丁后，128K `wait_sum` 降 40%，64K/128K Prefill 冲上 `12.8K–13.0K tok/s`，`project-8k C=32` 刷新 `547.04 tok/s`。
+3. **适配上游移除 `uv.lock`（`recipes#296` / `inference#943`）**：`tools/export/build-hyperflare-runtime.sh` 已取消 `uv sync --frozen`，改用 `pyproject.toml` + `uv sync --extra test || uv sync`，避免拉新仓时构建报错。
+4. **GPU KV 容量显著扩大**：同 `-10GiB` 与 `22GiB` Engram 下，Official 单卡 GPU KV 从 `7,401,600` 提升至 **`7,895,040 tokens`**（`+493K tokens`），配合每节点 100G NVMe 前缀盘缓进一步压低多轮 Agent TTFT。
+5. **同端口同模型名双版本热切模式**：支持同时导出 Official 与 MoonMath 两套 ABI 15 核心，共享 `deepseek-v4.1-flash` 模型名与 `:8100` 端口，只需给两个变体分配各自独立的 NVMe 前缀缓存目录（`prefix-cache-official` / `prefix-cache-moonmath`），切模型无需修改任何下游 Agent 配置。
 
 ## AI 驱动部署（推荐路径）
 
@@ -70,23 +73,22 @@ agent 会通过 `tools/pilot/pilot.sh` 状态机自主推进 11 个阶段（站�
 ```bash
 cp site/site.env.example site/site.env   # 填你的节点/地址/路径（占位符未替换工具会拒跑）
 bash -c 'source tools/lib/site.sh && echo OK'
-bash tools/export/build-hyperflare-runtime.sh   # 停服态：三仓拉取 + patches/v2 + cargo release + uv sync
+bash tools/export/build-hyperflare-runtime.sh   # 停服态：三仓拉取 + 过审PR + patches/v2.1 + cargo release + uv sync
 ```
 
-## 从 v1.x 升级到 v2.0.0
+## 从 v2.0.0 升级到 v2.1.0
 
-`v1.x` → `v2.0.0` 属于**主版本架构升级（tier C，必须重新编译并重导出 16K 核心）**：
+`v2.0.0` → `v2.1.0` 属于**tier C 升级（需重编 `flare` 并重导出 16K 核心，保留旧代目录作为两代回退锚点）**：
 
-1. **整组停服旧版**（`flare orbit stop "$TP4F_ORBIT_CLUSTER"`，核对四机 GPU 进程归零且 `MemAvailable >= 30 GiB`，停用旧 `flare-agent` / `autoheal` 防止抢启）
-2. **更新仓库与 `site/site.env`**：`git pull origin main`，对照 `site/site.env.example` 补齐 `FABRIC_IFACES` / `RENDEZVOUS_PORT=29800` / `EXPORT_RENDEZVOUS_PORT=29630`
-3. **三仓构建与补丁**：`bash tools/export/build-hyperflare-runtime.sh`
-4. **16K 闭环重导出**：peer 执行 `export-join.sh 1/2/3`，node1 执行 `export-rank0.sh`（约 24–36 分钟）
-5. **systemd + MemGuard 起服**：确认四机 `loginctl enable-linger $SSH_USER` 与 `io_uring_disabled=0`，执行 `bash tools/boot/boot-cluster.sh.template start` + `wait_health.sh`
-6. **跑全套 6 步质量门**：`bash tools/gate/run-gate-v2.sh <label>`（含 `tool_gate.py`）与 `eqgate_v2.py`
+1. **优雅停服旧版**（等待 `--prefix-cache-drain-on-shutdown=90s` 刷盘完成，核对四机 GPU/port/QP 归零且 `MemAvailable >= 110 GiB`）
+2. **拉取最新配方**：`git pull origin main`
+3. **三仓构建 + 补丁**：`bash tools/export/build-hyperflare-runtime.sh`（自动拉取锁定 SHA + 合并 11 过审 PR + 打 `patches/v2.1/01..03*.patch` + 编译 + 同步四机）
+4. **16K 闭环重导出**：peer 执行 `export-join.sh 1/2/3`，node1 执行 `export-rank0.sh`（首次导出会自动生成 `development-publisher.json`，务必 `rsync` 到 4 节点并核对 SHA256 一致）
+5. **systemd + MemGuard 起服与验收**：启动服务后跑 `bash tools/gate/run-gate-v2.sh <label>`（含 `tool_gate.py`）与 `eqgate_v2.py ×3`，确认全绿后按两代保留策略清退更早一代释放空间。
 
 ## 仓库含什么 / 不含什么
 
-**含**：三仓构建与 16K 闭环导出脚本、systemd + MemGuard 部署模板、Hyperflare v2 精简 Rust 补丁（`patches/v2/`）、全套验收量具（含 `tool_gate.py` 与官方 API 冻结基线）、上游版本雷达套件、十二章中文手册、strict 版本收据链。
+**含**：三仓构建与 16K 闭环导出脚本、systemd + MemGuard 部署模板、Hyperflare v2.1 精简 Rust 补丁（`patches/v2.1/`）、全套验收量具（含 `tool_gate.py` 与官方 API 冻结基线）、上游版本雷达套件、十二章中文手册、strict 版本收据链。
 
 **不含**：模型权重（你方自备）、导出核心文件（按 [docs/40](docs/40-build-export.md) 自行重导出）、GSM8K 数据（用 [evals/gsm8k_from_hf.py](evals/gsm8k_from_hf.py) 一条命令自转）。
 

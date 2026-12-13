@@ -6,6 +6,23 @@
 
 （空）
 
+## v2.1.0 — 2026-12-13
+
+**Hyperflare TP4 Beta-v2 定版（tier C 升级）**：三仓同步至 2026-12-13 最新 `main`（`hyperflare-inference@2b4676da` + `flashinfer@1d11f96b` + `hyperflare-recipes@1620b075`）+ 11 个已审过审 PR + 3 件精简 Rust 补丁（`patches/v2.1/`），新增 `dsml.rs` 工具参数去重修复、恢复 `#929` Engram 队列深度 1024、支持 Official/MoonMath 同端口同模型名双版本热切，冷 Prefill 冲破 13,000 tok/s，GPU KV 增至 7.90M tokens。
+
+### Added
+- **3 件最小化 Rust 运行时补丁（`patches/v2.1/`）**：
+  - `01-engram-io-depth-and-coop.patch`：在上游 `#929` Engram reader 重写之上保留 `COOP_TASKRUN`/`wait_min=8`/`PREFETCH_DISTANCE=16` 并恢复 `FLARE_ENGRAM_IO_DEPTH=1024` 环境变量覆盖（消除 `DEPTH=128` 硬编码导致的 64K/128K Prefill 与高并发回退）。
+  - `02-tool-choice-named.patch`：保留 `ToolChoice::Named` 强制工具调用修复。
+  - `03-dsml-tool-args-dedup.patch`：在 `helios/src/output/dsml.rs` 中跳过空参数键并按 last-key-wins 对重复参数键去重，根治客户端报错 `invalid DeepSeek tool arguments: tool argument names must be nonempty and unique`。
+- **双版本同端口热切经验与收据**：新增 Official（`gb10-tp4-202612131154`）与 MoonMath 无审核版（`gb10-tp4-202612131411`）共享 `deepseek-v4.1-flash` 与 `:8100` 端口、各自独立 100G/节点 NVMe 前缀盘缓的部署范式；新增 strict 收据 `releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json`。
+- **32c 并发甜品区与 Agent 评测指标指南**：在 `README.md` 与 `docs/70-troubleshooting.md` 补充 `C=1..32` 实测单路/总吞吐对照与日常 Agent 核心关注指标。
+
+### Changed
+- **构建脚本适配上游变化**：`tools/export/build-hyperflare-runtime.sh` 支持按 `config/recipe.env` 自动合并已验证 PR 列表，并移除 `uv sync --frozen`（适配上游 `recipes#296` / `inference#943` 删除 `uv.lock`）。
+- **性能与容量提升**：冷 Prefill 8K/32K/64K/128K = **`10,187.2 / 12,583.9 / 12,807.8 (峰 13,015.4) / 12,823.5` tok/s**；`project-8k` C32 = **`547.04` tok/s**（历史新高，109.2% 官方基准）；Official 单卡 GPU KV 增至 **`7,895,040` tokens**（+493K tokens）；`needle 600k` 首次跑进 30 秒内（`29.61s`）；`gsm8k ×2` 达 **`95.6% / 95.6%`**，`qeval` **`72/75`**（Δ+1 超官方云）。注：受上游撤回 `flashinfer#312` 等因素影响，单流 `C1`（`94.92 / 110.22 tok/s`）较 `v2.0.0` 略低约 6%–7%，仍显著高于官方基准 `74.5 tok/s`（+27.4%）。
+- **两代收据保留**：`releases/2026-11-08-s1-prefix-cache-disk/` 字节不动归档至 `releases/archive/`，顶层常驻 `v2.1.0` 与 `v2.0.0`。
+
 ## v2.0.0 — 2026-12-08
 
 **Hyperflare TP4 架构升级定版（tier C 主版本升级）**：从旧 `spark-local-inference` 单仓 + `orbit` 迁移至 **三仓 Hyperflare v2 架构**（`NVIDIA/hyperflare-inference@60f01cb2` + `local-inference-lab/flashinfer@36048656` + `local-inference-lab/hyperflare-recipes@e7b4549d`），16K 闭环 `ring_rsag_allreduce` + canonical LCM 导出 + `22 GiB` 零分配 Engram + 每节点 `100G` NVMe 硬盘前缀缓存（`drain=90s`）+ 4× `systemd` user units & UMA `MemGuard`。

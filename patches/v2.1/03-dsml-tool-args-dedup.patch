@@ -1,0 +1,71 @@
+diff --git a/helios/src/output/dsml.rs b/helios/src/output/dsml.rs
+index 2a1e44a7..b802fd1b 100644
+--- a/helios/src/output/dsml.rs
++++ b/helios/src/output/dsml.rs
+@@ -199,7 +199,7 @@ impl<const SPACED: bool> DsmlOutput<SPACED> {
+                         .ok_or("DeepSeek tool arguments have no call")?;
+                     call.close_literal();
+                     call.arguments.push_str(closing_text);
+-                    validate_arguments(&call.arguments)?;
++                    validate_arguments(&mut call.arguments)?;
+                     call.publish(self.calls, events)?;
+                     events.push(Event::ToolEnd { index: self.calls });
+                     self.calls += 1;
+@@ -395,33 +395,45 @@ impl<const SPACED: bool> ModelOutput for DsmlOutput<SPACED> {
+     }
+ }
+ 
+-fn validate_arguments(arguments: &str) -> Result<()> {
++fn validate_arguments(arguments: &mut String) -> Result<()> {
++    // Site patch: last-key-wins deduplication and empty-key skipping so occasional
++    // duplicate DeepSeek-V4.1 tool parameter emissions do not abort SSE streams.
+     struct Arguments;
+     impl<'de> Visitor<'de> for Arguments {
+-        type Value = ();
++        type Value = (serde_json::Map<String, Value>, bool);
+         fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+-            formatter.write_str("a tool argument object with nonempty, unique keys")
++            formatter.write_str("a tool argument object")
+         }
+-        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<(), M::Error> {
+-            let mut keys = HashSet::new();
++        fn visit_map<M: MapAccess<'de>>(
++            self,
++            mut map: M,
++        ) -> std::result::Result<Self::Value, M::Error> {
++            let mut out = serde_json::Map::new();
++            let mut modified = false;
+             while let Some(key) = map.next_key::<String>()? {
+-                if key.is_empty() || !keys.insert(key) {
+-                    return Err(serde::de::Error::custom(
+-                        "tool argument names must be nonempty and unique",
+-                    ));
++                let val = map.next_value::<Value>()?;
++                if key.is_empty() {
++                    modified = true;
++                    continue;
++                }
++                if out.insert(key, val).is_some() {
++                    modified = true;
+                 }
+-                map.next_value::<Value>()?;
+             }
+-            Ok(())
++            Ok((out, modified))
+         }
+     }
+     let mut decoder = serde_json::Deserializer::from_str(arguments);
+-    decoder
++    let (cleaned, modified) = decoder
+         .deserialize_map(Arguments)
+         .map_err(|error| format!("invalid DeepSeek tool arguments: {error}"))?;
+     decoder
+         .end()
+         .map_err(|error| format!("invalid DeepSeek tool arguments: {error}"))?;
++    if modified {
++        *arguments = serde_json::to_string(&Value::Object(cleaned))
++            .map_err(|error| format!("invalid DeepSeek tool arguments: {error}"))?;
++    }
+     Ok(())
+ }
+ 
