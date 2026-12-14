@@ -1,5 +1,7 @@
 <div align="center">
 
+**简体中文** · [English](README_EN.md)
+
 # ⚡ dgx-tp4-deepseek-flare
 
 **四台桌面机 · 四根铜缆 · 零交换机 · 把百万上下文前沿模型关进桌面闭环**
