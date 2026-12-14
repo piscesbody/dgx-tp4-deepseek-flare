@@ -1,0 +1,79 @@
+diff --git a/helios/src/engram/reader.rs b/helios/src/engram/reader.rs
+index c7aeb72c..a176406e 100644
+--- a/helios/src/engram/reader.rs
++++ b/helios/src/engram/reader.rs
+@@ -34,7 +34,7 @@ pub(crate) const MAX_LOAD_READERS: usize = 16;
+ const DISK_BATCH_SCRATCH_MAX_BYTES: usize = 8 << 20;
+ const PARALLEL_GATHER_MIN_ROWS: usize = 2048;
+ const MAX_GATHER_THREADS: usize = 36;
+-const PREFETCH_DISTANCE: usize = 8;
++const PREFETCH_DISTANCE: usize = 16;
+ const GATHER_BYTES_PER_THREAD: usize = 128 << 10;
+ 
+ /// Aggregate concurrency limiter shared across all Engram startup loader groups, tables, and
+@@ -914,6 +914,7 @@ struct UnixLane {
+     free_slots: Vec<u16>,
+     slot_read: Vec<usize>,
+     in_flight: usize,
++    wait_min: usize,
+     /// Set after a hard `io_uring_enter` failure or a panic inside `read`. A
+     /// broken lane is never reused, keeping unconsumed or kernel-held slots
+     /// quarantined until `ring` drops before `staging`.
+@@ -959,7 +960,16 @@ impl Drop for UnixLane {
+ impl UnixLane {
+     fn new(depth: usize, files: &[Arc<File>]) -> Result<Self> {
+         let staging = Aligned::new(depth * CHUNK)?;
+-        let ring = IoUring::new(depth as u32).map_err(|e| format!("Engram io_uring: {e}"))?;
++        let use_coop = std::env::var("FLARE_ENGRAM_IO_COOP").ok().as_deref() == Some("1");
++        let ring = if use_coop {
++            IoUring::builder()
++                .setup_coop_taskrun()
++                .build(depth as u32)
++                .or_else(|_| IoUring::new(depth as u32))
++        } else {
++            IoUring::new(depth as u32)
++        }
++        .map_err(|e| format!("Engram io_uring: {e}"))?;
+         let buffers: Vec<_> = (0..depth)
+             .map(|i| libc::iovec {
+                 iov_base: staging.at(i).cast(),
+@@ -980,6 +990,11 @@ impl UnixLane {
+             free_slots: (0..depth as u16).rev().collect(),
+             slot_read: vec![0; depth],
+             in_flight: 0,
++            wait_min: std::env::var("FLARE_ENGRAM_IO_WAIT_MIN")
++                .ok()
++                .and_then(|v| v.parse::<usize>().ok())
++                .filter(|&w| (1..=64).contains(&w))
++                .unwrap_or(1),
+             broken: None,
+         })
+     }
+@@ -1105,7 +1120,12 @@ impl UnixLane {
+             if self.in_flight == 0 {
+                 break;
+             }
+-            let result = self.ring.submit_and_wait(1);
++            let want = if next_read < reads.len() {
++                self.wait_min.min(self.in_flight)
++            } else {
++                1
++            };
++            let result = self.ring.submit_and_wait(want);
+             let after_wait = Instant::now();
+             timing.wait += after_wait.duration_since(now).as_nanos() as u64;
+             match result {
+@@ -1225,7 +1245,12 @@ impl DiskReader {
+         }
+         #[cfg(unix)]
+         let lanes = {
+-            let depth = (total_depth / workers).max(1);
++            let eff_total = std::env::var("FLARE_ENGRAM_IO_DEPTH")
++                .ok()
++                .and_then(|v| v.parse::<usize>().ok())
++                .filter(|&d| (16..=4096).contains(&d))
++                .unwrap_or(total_depth);
++            let depth = (eff_total / workers).max(1);
+             let mut lanes = Vec::with_capacity(workers);
+             for _ in 0..workers {
+                 lanes.push(UnixLane::new(depth, files)?);

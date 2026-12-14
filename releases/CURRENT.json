@@ -1,10 +1,10 @@
 {
-  "version": "v2.1.0",
-  "releasedAt": "2026-12-13T22:30:00+08:00",
+  "version": "v2.2.0",
+  "releasedAt": "2026-12-15T01:26:00+08:00",
   "status": "FROZEN (tier C)",
-  "receipt": "releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json",
-  "previous": "releases/2026-12-08-v2-hyperflare-tp4/receipt.json",
-  "tag": "v2.1.0",
-  "summaryZh": "Hyperflare TP4 v2.1.0 定版：三仓同步 2026-12-13 + 11 个过审 PR + 新增 dsml.rs 工具参数去重补丁（根治客户端重复键报错）+ 恢复 #929 Engram 队列深度 1024 + 官方/MoonMath 同端口同模型名双版本热切；冷 Prefill 64K/128K 达 12,808/12,824 tok/s（峰 13,015），project-8k C32 达 547.04 tok/s（历史新高），GPU KV 增至 7.90M tokens，7/7 质量门（qeval 72/75、gsm8k 95.6%、needle 29.61s、tool_gate 20/20 x2）全绿。",
-  "summaryEn": "Hyperflare TP4 v2.1.0: 2026-12-13 3-repo sync + 11 ready-to-merge PRs, dsml.rs duplicate/empty tool-arg dedup fix, FLARE_ENGRAM_IO_DEPTH=1024 override on #929, dual Official/MoonMath hot-switch under same model ID & port; 64K/128K cold prefill 12,808/12,824 tok/s (peak 13,015), project-8k C32 547.04 tok/s, 7.90M GPU KV tokens, 7/7 quality gates PASS."
+  "receipt": "releases/2026-12-15-v2.2-deepseek-v41-1214/receipt.json",
+  "previous": "releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json",
+  "tag": "v2.2.0",
+  "summaryZh": "DeepSeek-V4.1-Flash-1214 升级定版：同步 flashinfer@9c1dd0ac（含 #469/#502 SM121 解码优化）与 recipes@07fa087d + 11 PR，移除 dsml.rs 补丁仅留 2 件极简 Rust 补丁；整机干净重启后 GPU KV 达 9.90M tokens（+25.4%），冷 Prefill 32K–128K 达 13.08K–13.32K（峰 13,426），project-8k C4 回满 196.4 / C32 刷新 568.8 tok/s（峰 578.0），7/7 质量门（qeval 75/75 一致、gsm8k 97.2%、needle 29.37s、tool_gate 20/20 x2）全绿。",
+  "summaryEn": "DeepSeek-V4.1-Flash-1214 production release: flashinfer@9c1dd0ac (#469/#502 SM121 decode tuning) + recipes@07fa087d + 11 PRs, 2 minimal Rust patches (dsml.rs dedup removed), clean reboot 9.90M GPU KV tokens (+25.4%), 32K-128K cold prefill 13.08K-13.32K tok/s (peak 13,426), project-8k C4 196.4 / C32 568.8 tok/s (peak 578.0), 7/7 quality gates PASS."
 }

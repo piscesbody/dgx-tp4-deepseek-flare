@@ -6,6 +6,18 @@
 
 （空）
 
+## v2.2.0 — 2026-12-15
+
+**DeepSeek-V4.1-Flash-1214 升级定版（tier C 升级）**：模型权重全面升级至 **`deepseek-ai/DeepSeek-V4.1-Flash-1214`**（`8108c1f4`），同步 `flashinfer@9c1dd0ac`（含 `#469` / `#502` 等 6 条 SM121 新提交）与 `hyperflare-recipes@07fa087d` + 11 个过审 PR，移除 `dsml.rs` 去重补丁仅保留 2 件极简 Rust 补丁（`patches/v2.2/`）；整机干净重启后 GPU KV 暴涨至 **9.90M tokens（+25.4%）**，Prefill 达 **13.3K–13.4K tok/s**，C4 回满 **196.4 / 232.7 tok/s**，C32 刷新 **568.8 tok/s（峰 578.0）**。
+
+### Added
+- **DeepSeek-V4.1-Flash-1214 完整部署配方与收据**：新增 `releases/2026-12-15-v2.2-deepseek-v41-1214/receipt.json`、`patches/v2.2/` 与 `docs/70-troubleshooting.md` §70.8（ModelScope 1.2 Gbps 国内直连 + HF SHA256 校验 + `POSIX_FADV_DONTNEED` 零 UMA 膨胀下载经验、1214 本地 snapshot 离线导出法、整机干净重启提升 KV 容量实践）。
+
+### Changed
+- **上游算子升级（`flashinfer@9c1dd0ac`）**：纳入 `#469`（SM121 dense_mla decode 对齐）与 `#502`（SM121 packed NVFP4 W4A16 小 batch CSF 调优）等 6 条 SM121 新提交，冷 Prefill 2K/8K/32K/64K/128K 达 **`7,225.9 / 10,633.0 / 13,084.3 / 13,317.9 (峰 13,423.4) / 13,308.3 (峰 13,426.3)` tok/s**；`project-8k` C1/C4/C16/C32 达 **`94.34 / 196.39 (峰 204.68) / 382.40 / 568.80 (峰 577.98)` tok/s**；`local-code` C1/C4/C8/C16 达 **`112.07 / 232.69 / 313.66 / 466.21` tok/s**；7/7 官方 GB10 性能格全员 `stable_gain: true`。
+- **质量全绿（无 `dsml.rs` 补丁）**：`qeval` **71/75**（逐题一致率 **100.0% 75/75**）、`gsm8k ×2` **97.2% (486/500) / 95.8% (479/500)**（0 错）、`needle 600k` **29.37s PASS**（历史最快）、`eqgate_v2 ×3` **20/20 × 3**、`tool_gate` **20/20 × 2（0 脱轨）**。
+- **单机存权与两代收据保留**：仅 node1 保留 475 GiB `1214` 原始权重（peer 节点零原始权重，可用空间 ~3.2 TiB）；`releases/2026-12-08-v2-hyperflare-tp4/` 字节不动归档至 `releases/archive/`，顶层常驻 `v2.2.0` 与 `v2.1.0`。
+
 ## v2.1.0 — 2026-12-13
 
 **Hyperflare TP4 Beta-v2 定版（tier C 升级）**：三仓同步至 2026-12-13 最新 `main`（`hyperflare-inference@2b4676da` + `flashinfer@1d11f96b` + `hyperflare-recipes@1620b075`）+ 11 个已审过审 PR + 3 件精简 Rust 补丁（`patches/v2.1/`），新增 `dsml.rs` 工具参数去重修复、恢复 `#929` Engram 队列深度 1024、支持 Official/MoonMath 同端口同模型名双版本热切，冷 Prefill 冲破 13,000 tok/s，GPU KV 增至 7.90M tokens。

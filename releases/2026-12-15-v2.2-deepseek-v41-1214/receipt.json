@@ -1,0 +1,147 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v2.2.0",
+  "releasedAt": "2026-12-15T01:26:00+08:00",
+  "status": "FROZEN",
+  "tier": "C",
+  "supersedes": "v2.1.0",
+  "feature": "DeepSeek-V4.1-Flash-1214 全量升级定版（flashinfer@9c1dd0ac 含 #469/#502 SM121 解码优化 + 整机重启后 9.90M GPU KV + 13.4K 冷 Prefill + 568.8 C32 + 无 dsml.rs 补丁原生 7/7 质量门全绿）",
+  "lineage": {
+    "model": {
+      "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "revision": "8108c1f477ea07125394e8be834696f6f9b13cfe"
+    },
+    "upstreamRuntime": {
+      "repo": "https://github.com/NVIDIA/hyperflare-inference",
+      "commit": "2b4676dafdd9d8b50c1fecf5287e5089c901dc6d",
+      "mergedPRs": [954, 953, 989, 992, 884, 969]
+    },
+    "upstreamFlashinfer": {
+      "repo": "https://github.com/local-inference-lab/flashinfer",
+      "commit": "9c1dd0ac88f26a2f74b3438ecb57a5540439ac6f",
+      "mergedPRs": [355, 403, 455, 456],
+      "patches": []
+    },
+    "upstreamRecipes": {
+      "repo": "https://github.com/local-inference-lab/hyperflare-recipes",
+      "commit": "07fa087d23ad2c7743a780411fe1321394ddd125",
+      "mergedPRs": [299],
+      "patches": []
+    },
+    "runtimePatches": [
+      {
+        "file": "patches/v2.2/01-engram-io-depth-and-coop.patch",
+        "sha256": "c8375360f210ac10a26c069e53bf12514648252801fc24ff81a494bb35a44bd1",
+        "summary": "在 #929 之上保留 COOP_TASKRUN/wait_min=8/PREFETCH_DISTANCE=16 并恢复 FLARE_ENGRAM_IO_DEPTH=1024 覆盖"
+      },
+      {
+        "file": "patches/v2.2/02-tool-choice-named.patch",
+        "sha256": "f7cf35363d95f56dac289db2c0309d9d464b91d6e5f0ae3a7b7868955ee8d124",
+        "summary": "修复 OpenAI API ToolChoice::Named 强制工具调用解析与路由"
+      }
+    ]
+  },
+  "artifacts": {
+    "runtimeSHA256": "e927c1e80200895d9ca66c1029317891dfe6e8753d38405cc658016235c1cae9",
+    "package": "gb10-tp4-202612141540",
+    "standbyMoonMathPackage": "gb10-tp4-202612131411",
+    "exportTimeSecondsColdAutotune": 7133,
+    "exportFlags": "--gpus 0 --ranks 4 --roce-ring --max-concurrency 32 --prefill-chunk-size 16384 --mtp-draft-tokens 7 --speculative-token-capacity 256 --speculative-graph-budget 14 --image-concurrency 4 --expert-scale-compression csf --draft-head-quantization nvfp4 --markov-head-quantization fp8 --mla-compute-mode bf16 --vocabulary-parallel-sampling --row-shard-prefill --row-shard-attention --autotune-effort default --compile-workers 4 --verbose",
+    "exportEnv": {
+      "HF_SITE_RING_RSAG_ALLREDUCE": "1"
+    },
+    "runtimeFlagsSummary": "--roce-ring --roce-proxy --gpus 0 --memory-limit=-10GiB --max-concurrency 32 --mtp-draft-tokens 7 --mtp-adaptive-verification --mtp-adaptive-verification-alpha 1.0 --embedding-table-storage disk --embedding-table-workers 8 --embedding-table-resident-scales --embedding-table-cache-size 22GiB --prefix-cache-disk <LOCAL_NVME_PER_VARIANT> --prefix-cache-disk-limit 100G --prefix-cache-memory 0 --lossless-kv-compression off --prefix-cache-drain-on-shutdown=90s --transfer-streams 8 --host 0.0.0.0 --port 8100 --served-model-name deepseek-v4.1-flash --no-advertise",
+    "gpuKvPoolPerRank": {
+      "official1214Tokens": 9903104,
+      "official1214Pages": 77368,
+      "official1214SnapshotSlots": 2342
+    },
+    "systemdUnits": [
+      "hyperflare-tp4.service (Restart=no, TimeoutStopSec=120, MemorySwapMax=0, LimitCORE=0)",
+      "hyperflare-tp4-memguard.service (soft=4GiB, hard=2.5GiB, 2s poll, 3 consecutive breaches)"
+    ]
+  },
+  "quality": {
+    "verdict": "ALIGNED (7/7 PASS without dsml.rs dedup patch)",
+    "measuredAt": "2026-12-15T01:20:00+08:00",
+    "qeval": {
+      "localPass": 71,
+      "total": 75,
+      "officialBaselinePass": 71,
+      "agreeRate": 1.0
+    },
+    "gsm8k": {
+      "mainPass": 486,
+      "mainAcc": 0.972,
+      "mainMcNemarP": 0.3323,
+      "repeatPass": 479,
+      "repeatAcc": 0.958,
+      "repeatMcNemarP": 0.8145,
+      "repeatVsMainP": 0.1435,
+      "errors": 0
+    },
+    "needle600k": {
+      "verdict": "PASS",
+      "promptTokens": 394714,
+      "wallSeconds": 29.37
+    },
+    "eqgateV2": {
+      "runs": 3,
+      "passed": "20/20 x 3 (100.0%, both isolated and public)"
+    },
+    "toolGate": {
+      "temperatures": [0.0, 0.3],
+      "strictPassed": "20/20 at both T=0.0 and T=0.3 (without dsml.rs patch)",
+      "derailments": 0
+    },
+    "alignVerdict": "ALIGNED"
+  },
+  "perf": {
+    "measuredAt": "2026-12-15T00:36:00+08:00",
+    "officialGb10Comparison": "7/7 official cells stable_gain: true",
+    "prefillTokPerSec": {
+      "2K": 7225.9,
+      "8K": 10633.0,
+      "32K": 13084.3,
+      "64K": 13317.9,
+      "64KPeak": 13423.4,
+      "128K": 13308.3,
+      "128KPeak": 13426.3
+    },
+    "project8kDecodeTokPerSec": {
+      "c1": 94.34,
+      "c4": 196.39,
+      "c16": 382.40,
+      "c32": 568.80,
+      "c32Peak": 577.98
+    },
+    "localDecodeTokPerSec": {
+      "codeC1": 112.07,
+      "codeC2": 160.86,
+      "codeC4": 232.69,
+      "codeC8": 313.66,
+      "codeC16": 466.21,
+      "proseC1": 61.19,
+      "proseC16": 279.76
+    },
+    "pairedGeomean14CellsVsLegacy": [1.0338, 1.0375, 1.0361],
+    "publicCutoverReadySeconds": 43.5
+  },
+  "environment": {
+    "platform": "4x NVIDIA DGX Spark (GB10 / SM121, 128 GiB UMA/node)",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC closed ring (MTU 9000, RoCEv2 GID index 3)",
+    "kernel": "7.0.0-1019-nvidia-64k",
+    "driver": "580.178.04",
+    "cx7Firmware": "28.50.1002",
+    "bios": "0ACUM028",
+    "gpuClockCapMHz": "300-2500",
+    "cleanRebootBeforeBench": true,
+    "memAvailableGiBOnline": [9.75, 9.96, 10.12, 10.06]
+  },
+  "promotion": {
+    "promotedAt": "2026-12-15T01:26:00+08:00",
+    "authorizedBy": "cluster-owner",
+    "tag": "v2.2.0",
+    "publicVerify": "60s 12/12 /health=200 (max 47.0ms), public smoke PASS, public eqgate_v2 20/20 x3 PASS, 4/4 systemd & memguard & beegfs active"
+  }
+}

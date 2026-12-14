@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-hyperflare-runtime.sh — Hyperflare v2.1.0 三仓拉取、可选过审 PR 合并、补丁应用、Rust 编译与 recipes 环境搭建。
+# build-hyperflare-runtime.sh — Hyperflare v2.2.0 三仓拉取、可选过审 PR 合并、补丁应用、Rust 编译与 recipes 环境搭建。
 # 用法：在 node1 上执行（停服状态下运行，UMA 红线 MemAvailable >= 30 GiB）。
 #   bash tools/export/build-hyperflare-runtime.sh [--skip-sync]
 set -euo pipefail
@@ -50,13 +50,12 @@ clone_pin_and_prs "$UPSTREAM_RUNTIME_URL"    "$V2/src/runtime"    "$UPSTREAM_RUN
 clone_pin_and_prs "$UPSTREAM_FLASHINFER_URL" "$V2/src/flashinfer" "$UPSTREAM_FLASHINFER_SHA" "${UPSTREAM_FLASHINFER_PRS:-}"
 clone_pin_and_prs "$UPSTREAM_RECIPES_URL"    "$V2/src/recipes"    "$UPSTREAM_RECIPES_SHA"    "${UPSTREAM_RECIPES_PRS:-}"
 
-echo "== 2/4 对 hyperflare-inference 应用 patches/v2.1/*.patch（recipes / flashinfer 零补丁）=="
+echo "== 2/4 对 hyperflare-inference 应用 patches/v2.2/*.patch（recipes / flashinfer 零补丁；1214 默认不再打 dsml.rs 补丁）=="
 (
   cd "$V2/src/runtime"
   for p in \
-    "$TP4F_REPO_ROOT/patches/v2.1/01-engram-io-depth-and-coop.patch" \
-    "$TP4F_REPO_ROOT/patches/v2.1/02-tool-choice-named.patch" \
-    "$TP4F_REPO_ROOT/patches/v2.1/03-dsml-tool-args-dedup.patch"; do
+    "$TP4F_REPO_ROOT/patches/v2.2/01-engram-io-depth-and-coop.patch" \
+    "$TP4F_REPO_ROOT/patches/v2.2/02-tool-choice-named.patch"; do
     [[ -f "$p" ]] || { echo "BUILD-REFUSED: 缺少补丁文件 $p" >&2; exit 2; }
     if git apply --reverse --check "$p" 2>/dev/null; then
       echo "  [skip] 已应用: $(basename "$p")"

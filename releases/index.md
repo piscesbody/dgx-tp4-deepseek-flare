@@ -2,10 +2,11 @@
 
 | 版本 | 定版 | 状态 | 收据 | 摘要 |
 |---|---|---|---|---|
-| **v2.1.0** | 2026-12-13 | FROZEN (tier C) | [2026-12-13-v2.1-hyperflare-tp4-beta-v2](2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json) | 三仓 2026-12-13 + 11 过审 PR + `dsml.rs` 工具参数去重 + `#929` Engram depth=1024 + 双版本热切；Prefill 12.8K–13.0K、C32 547.04、KV 7.90M、7/7 质量门全绿 |
-| v2.0.0 | 2026-12-08 | SUPERSEDED (tier C) | [2026-12-08-v2-hyperflare-tp4](2026-12-08-v2-hyperflare-tp4/receipt.json) | Hyperflare TP4 架构升级：三仓同步 + 16K 闭环 + 22GiB 零分配 Engram + 100G NVMe 前缀缓存 + systemd/MemGuard；7/7 官方性能格 stable_gain，7/7 质量门全绿 |
+| **v2.2.0** | 2026-12-15 | FROZEN (tier C) | [2026-12-15-v2.2-deepseek-v41-1214](2026-12-15-v2.2-deepseek-v41-1214/receipt.json) | **DeepSeek-V4.1-Flash-1214** + `flashinfer@9c1dd0ac`（`#469/#502`）+ 整机重启 9.90M GPU KV；Prefill 13.3K（峰 13.4K）、C4 196.4 / C32 568.8、gsm8k 97.2%、无 `dsml.rs` 7/7 质量门全绿 |
+| v2.1.0 | 2026-12-13 | SUPERSEDED (tier C) | [2026-12-13-v2.1-hyperflare-tp4-beta-v2](2026-12-13-v2.1-hyperflare-tp4-beta-v2/receipt.json) | 1017 Beta-v2：三仓 2026-12-13 + 11 过审 PR + `dsml.rs` 去重 + `#929` Engram depth=1024 + 双版本热切；Prefill 12.8K–13.0K、C32 547.04、KV 7.90M |
+| v2.0.0 | 2026-12-08 | 已归档 archive/ | [2026-12-08-v2-hyperflare-tp4 (archive)](archive/2026-12-08-v2-hyperflare-tp4/receipt.json) | Hyperflare TP4 架构升级：三仓同步 + 16K 闭环 + 22GiB 零分配 Engram + 100G NVMe 前缀缓存 + systemd/MemGuard |
 | v1.1.0 | 2026-11-08 | 已归档 archive/ | [2026-11-08-s1-prefix-cache-disk (archive)](archive/2026-11-08-s1-prefix-cache-disk/receipt.json) | 旧架构 S0 + prefix-cache-disk（32GiB）：重启 600K 上下文 1s 恢复；四门收口 |
 | v1.0.0 | 2026-11-08 | 已归档 archive/ | [2026-11-08-s0-promoted (archive)](archive/2026-11-08-s0-promoted/receipt.json) | 旧架构 S0 定版：三线齐备（质量 P1-v2 / 性能 W11 / 稳定 soak 24h） |
 | v1.0.0-rc | 2026-11-07 | 已归档 archive/ | [2026-11-06-base-e2ee0ea4 (archive)](archive/2026-11-06-base-e2ee0ea4/receipt.json) | 首版 rc：冻结基座配方+量具+手册 |
 
-规则（详见 [docs/80](../docs/80-versioning.md)）：收据不可变；常驻最近两代（当前为 `v2.1.0` 与 `v2.0.0`）；更早移入 `archive/`；`CURRENT.json` 是唯一指针。
+规则（详见 [docs/80](../docs/80-versioning.md)）：收据不可变；常驻最近两代（当前为 `v2.2.0` 与 `v2.1.0`）；更早移入 `archive/`；`CURRENT.json` 是唯一指针。

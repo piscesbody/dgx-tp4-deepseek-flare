@@ -331,3 +331,26 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
   - **多子代理并行甜品区 `C = 4 ~ 8`**：单路 `33–55 tok/s`，总吞吐 `220–304 tok/s`；
   - **后台批处理上限 `C = 16 ~ 32`**：总吞吐冲至 `355–547 tok/s`，但单路降至 `17–27 tok/s`，仅适合离线批处理/评测。
 - **日常 Agent 优先关注的测试指标**：① 长上下文冷 Prefill（32K–128K）+ 前缀缓存命中率（决定每轮 TTFT）；② `project-8k` `C=1 / C=4` 与 `local-code` `C=1 / C=4`（决定思考+改代码速度）；③ MTP 接受率（`tok/step`）；④ `tool_gate` 20/20 零脱轨与 `needle 600k` 稳定性。
+
+---
+
+## 70.8 v2.2.0 DeepSeek-V4.1-Flash-1214 升级实战经验（2026-12-15）
+
+### 70.8.1 千兆满速下载 475 GiB 权重且不触发在线服务 UMA OOM
+
+- **要点 1（仅 node1 需要原始权重）**：Hyperflare TP4 导出只在 rank 0 读取原始 HF 权重，随后通过 200G CX7 将分片核心流式分发给 rank 1–3；**peer 节点完全不需要存放 475 GiB 原始权重**，四机合计可省 1.4+ TiB 空间。
+- **要点 2（国内直连满带宽 + HF 官方 SHA256 校验）**：若 `huggingface.co` 直连受限于代理或海外链路，可直接从 `modelscope.cn` 并发拉取（实测 12 并发分片可跑满 1.2 Gbps / 131.6 MB/s，61 分钟下完 475 GiB），同时按官方 `huggingface.co/api/models/...` manifest 逐分片校验 SHA256 并按标准 HF Hub `blobs/` + `snapshots/<rev>/` 软链结构落盘。
+- **要点 3（零页缓存膨胀）**：如果下载期间线上推理服务仍在运行（`MemAvailable` 仅 ~9–10 GiB），必须在下载脚本中每写入 16–64 MiB 调用一次 `os.posix_fadvise(fd, off, len, POSIX_FADV_DONTNEED)` 并将下载进程放入 `systemd-run --user -p MemoryMax=2200M -p MemorySwapMax=0` cgroup，实测全程 `MemAvailable` 稳在 `9.1+ GiB`，零 MemGuard 误触发。
+
+### 70.8.2 离线导出 `DeepSeek-V4.1-Flash-1214`（避免别名指向旧 1017）
+
+- `1214` 的 `config.json`、`tokenizer.json`、`tokenizer_config.json` 与 `1017` 完全一致，但 `ignition export deepseek-v4.1-flash` 内置别名默认指向旧 `1017`。
+- **正确做法**：直接传入本地 HF snapshot 路径并显式指定 `--repo-id deepseek-ai/DeepSeek-V4.1-Flash-1214`，即可在 `HF_HUB_OFFLINE=1` 模式下一次通过导出。
+
+### 70.8.3 跑基准/正式上线前整机干净重启（GPU KV +25.4%）
+
+- 长期运行（十余天 + 大规模编译/下载/导出）后，GB10 统一内存存在页块碎片。按环网顺序（`rank 2 → 3 → 1 → 0`）干净重启四机，并核验 `7.0.0-1019-nvidia-64k`、`dgx-flare-host64-platform`、`gb10-clock-cap`、`beegfs-storage` 与 16 口 RoCE GID 0–3 后再起服：实测单卡 GPU KV 从 `7.90M` 直接跃升至 **`9,903,104 tokens`**（+200 万 tokens），冷 Prefill 与高并发吞吐同步再涨 4%–8%。
+
+### 70.8.4 `1214` 移除 `dsml.rs` 补丁的观察策略
+
+- `v2.2.0` 默认仅保留 `patches/v2.2/` 下的 2 件 Rust 补丁（`FLARE_ENGRAM_IO_DEPTH=1024` 与 `ToolChoice::Named`），移除 `dsml.rs` 重复键兜底以实测 `1214` 模型原生表现（`tool_gate` 20/20 × 2 零脱轨通过）。因为 `dsml.rs` 仅在 Rust `flare` 运行时内，后续若业务侧仍偶发重复键，只需补打 `patches/v2.1/03-dsml-tool-args-dedup.patch` 并重编 `flare`（~2 分钟），**无需重导 `.core`**。

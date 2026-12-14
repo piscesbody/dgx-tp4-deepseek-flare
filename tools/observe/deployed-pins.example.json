@@ -2,12 +2,11 @@
   "cluster_profile": {
     "hardware": "4x NVIDIA DGX Spark (GB10, SM121, 48 SMs/GPU, 128 GiB UMA/node)",
     "fabric": "Switchless 4x200G ConnectX-7 DAC single-ring (no switch)",
-    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017 (1bae0e10) [active] + optional MoonMath uncensored (bec0742e) [standby switchable]",
-    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 22 GiB disk Engram (FLARE_ENGRAM_IO_DEPTH=1024), GPU KV 7.90M tokens + 100G/node NVMe disk prefix cache (drain=90s), MTP drafts=7 alpha=1.0",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) [active] + optional MoonMath 1017 core [standby switchable]",
+    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 22 GiB disk Engram (FLARE_ENGRAM_IO_DEPTH=1024), GPU KV 9.90M tokens (post-reboot clean UMA) + 100G/node NVMe disk prefix cache (drain=90s), MTP drafts=7 alpha=1.0",
     "site_patches_to_watch": [
       "helios/src/engram/reader.rs (COOP_TASKRUN, wait_min=8, PREFETCH_DISTANCE=16, FLARE_ENGRAM_IO_DEPTH=1024 override on #929)",
-      "helios/src/server/request.rs & inference.rs (ToolChoice::Named strict grammar + prompt lowering)",
-      "helios/src/output/dsml.rs (last-key-wins dedup + skip empty tool argument keys)"
+      "helios/src/server/request.rs & inference.rs (ToolChoice::Named strict grammar + prompt lowering)"
     ],
     "beta_merged_prs": {
       "NVIDIA/hyperflare-inference": [954, 953, 989, 992, 884, 969],
@@ -17,8 +16,8 @@
   },
   "deployed_commits": {
     "NVIDIA/hyperflare-inference": "2b4676dafdd9d8b50c1fecf5287e5089c901dc6d",
-    "local-inference-lab/flashinfer": "1d11f96b98a42de1fb844a1a389dd73faafab16c",
-    "local-inference-lab/hyperflare-recipes": "1620b075da343aa7837c760eb7b967696077f767"
+    "local-inference-lab/flashinfer": "9c1dd0ac88f26a2f74b3438ecb57a5540439ac6f",
+    "local-inference-lab/hyperflare-recipes": "07fa087d23ad2c7743a780411fe1321394ddd125"
   },
-  "updated_at": "2026-12-13T22:30:00+08:00"
+  "updated_at": "2026-12-15T01:26:00+08:00"
 }
