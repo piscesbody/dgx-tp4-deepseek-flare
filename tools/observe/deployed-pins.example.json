@@ -2,22 +2,24 @@
   "cluster_profile": {
     "hardware": "4x NVIDIA DGX Spark (GB10, SM121, 48 SMs/GPU, 128 GiB UMA/node)",
     "fabric": "Switchless 4x200G ConnectX-7 DAC single-ring (no switch)",
-    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) [active] + optional MoonMath 1017 core [standby switchable]",
-    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 22 GiB disk Engram (FLARE_ENGRAM_IO_DEPTH=1024), GPU KV 9.90M tokens (post-reboot clean UMA) + 100G/node NVMe disk prefix cache (drain=90s), MTP drafts=7 alpha=1.0",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) + WARMIND-1214-Steering-Sidecar (single-core DUO: :8100 official 0.0 / :8101 uncensored 1.0)",
+    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 22 GiB disk Engram (FLARE_ENGRAM_IO_DEPTH=1024), GPU KV 9.89M-10.03M tokens + 100G/node NVMe disk prefix cache (strict cross-scale isolation, drain=90s), MTP drafts=7 alpha=1.0",
     "site_patches_to_watch": [
       "helios/src/engram/reader.rs (COOP_TASKRUN, wait_min=8, PREFETCH_DISTANCE=16, FLARE_ENGRAM_IO_DEPTH=1024 override on #929)",
-      "helios/src/server/request.rs & inference.rs (ToolChoice::Named strict grammar + prompt lowering)"
+      "helios/src/server/request.rs & inference.rs (ToolChoice::Named strict grammar + prompt lowering)",
+      "flare-cli/src/cli.rs (orbit_defaults().prefix_policy bridge for #884+#826)",
+      "hyperflare_recipes/components/attention_output.py (restore candidate_inputs import for #429)"
     ],
     "beta_merged_prs": {
       "NVIDIA/hyperflare-inference": [954, 953, 989, 992, 884, 969],
-      "local-inference-lab/flashinfer": [355, 403, 455, 456],
+      "local-inference-lab/flashinfer": [355, 403],
       "local-inference-lab/hyperflare-recipes": [299]
     }
   },
   "deployed_commits": {
-    "NVIDIA/hyperflare-inference": "2b4676dafdd9d8b50c1fecf5287e5089c901dc6d",
-    "local-inference-lab/flashinfer": "9c1dd0ac88f26a2f74b3438ecb57a5540439ac6f",
-    "local-inference-lab/hyperflare-recipes": "07fa087d23ad2c7743a780411fe1321394ddd125"
+    "NVIDIA/hyperflare-inference": "c9c0c36410ad",
+    "local-inference-lab/flashinfer": "03328b4a6638",
+    "local-inference-lab/hyperflare-recipes": "58c86ad8f931"
   },
-  "updated_at": "2026-12-15T01:26:00+08:00"
+  "updated_at": "2026-12-15T20:28:00+08:00"
 }

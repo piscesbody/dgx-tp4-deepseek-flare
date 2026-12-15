@@ -354,3 +354,38 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
 ### 70.8.4 `1214` 移除 `dsml.rs` 补丁的观察策略
 
 - `v2.2.0` 默认仅保留 `patches/v2.2/` 下的 2 件 Rust 补丁（`FLARE_ENGRAM_IO_DEPTH=1024` 与 `ToolChoice::Named`），移除 `dsml.rs` 重复键兜底以实测 `1214` 模型原生表现（`tool_gate` 20/20 × 2 零脱轨通过）。因为 `dsml.rs` 仅在 Rust `flare` 运行时内，后续若业务侧仍偶发重复键，只需补打 `patches/v2.1/03-dsml-tool-args-dedup.patch` 并重编 `flare`（~2 分钟），**无需重导 `.core`**。
+
+---
+
+## 70.9 v2.3.0 WARMIND-DUO 单核双模、64K UMA 碎片根治与 15 分钟快测压测经验（2026-12-15）
+
+### 70.9.1 单核双模（`:8100` 原版 + `:8101` 无审）与跨 scale 缓存隔离
+
+- **为什么合并成单核**：A/B/C 三臂严控变量对比证明，在 `DeepSeek-V4.1-Flash-1214` 导出时加上 `--steering-sidecar warmind-1214-steering.safetensors`（仅 `684,164 B`），单卡固定显存仅增加 **`+0.02 GiB`**（`74.53 → 74.55 GiB`）；`steering_scale=0.0` 在 `qeval`、`GSM8K`、`needle 600k`、`tool_gate` 上与官方 1214 云及独立原版统计等价，且 `project-8k` Decode 吞吐反而略高；仅冷 Prefill 因 Layer 4–36 取消 residual-add 融合略低 ~4.2%。代价极小，却立省一套 250+ GiB 导出核心与 60s 切服停机。
+- **零改客户端的双端口方案**：`:8100` 对外提供默认 `steering_scale=0.0` 官方等价入口；Node 1 本机另起 `hyperflare-uncensored-proxy.service`（[tools/boot/uncensored_proxy.py](../tools/boot/uncensored_proxy.py)，`BindsTo=hyperflare-tp4.service`）监听 `0.0.0.0:8101` 并透明注入 `core_parameters.steering_scale=1.0`。
+- **切忌用 Python `ThreadingHTTPServer` 当高并发反代**：标准库 `ThreadingHTTPServer` 默认 `request_queue_size = 5`，在 `C=32` 瞬间建连时会导致客户端 `httpx.ReadError` / 连接被重置。务必使用纯 `asyncio` 版本（`backlog=256`，实测 `:8101` C32 突发 `32/32 PASS in 3.52s`）。
+- **跨 scale 缓存隔离核验**：Hyperflare 将 `steering_scale` 纳入前缀缓存 key，同实例交替请求 4K 同前缀实测：`s=0.0` 热命中 `4,017/4,026` → `s=1.0` 跨命中 **`0`** → `s=1.0` 热命中 `4,027` → `s=1.5` clamp 命中 `4,027` → 回 `s=0.0` 仍命中 `4,027`，GPU KV 与 NVMe 盘缓均无串味。
+
+### 70.9.2 GB10 64K UMA 长跑衰退根因与根治方案（不要退回 4K！）
+
+- **现象（长跑态 vs 重启态同口径实测）**：同一二进制与核心，集群长跑多日叠加编译/导出后再启动，对比四机干净重启后启动：
+  - 单卡 GPU KV 缩水 **`-11.6% ~ -20.5%`**（`8.33M / 8.99M` vs **`10.03M tokens`**）；
+  - 全 10 项性能格全线下滑 **`-0.9% ~ -9.1%`**（其中 `project-8k C=1` 差 `+9.08%`，`local-code C=1` 差 `+5.07%`，`128K Prefill` 差 `+3.45%`）。
+- **根因排查（读取 `/proc/buddyinfo`、`/proc/vmstat`、`/proc/meminfo`）**：
+  1. **64 KiB UMA 高阶连续物理页碎裂**：空闲 `>=1 MiB`（order ≥ 4）高阶连续页占比从重启态的 `99.9–100.0%` 碎裂至 `80.3–95.2%`，内核触发 `compact_fail=721`、`allocstall_movable=26792`；
+  2. **内核不可回收 Slab 膨胀**：长跑后 `Slab` 从 `0.52 GiB` 涨到 `1.08–1.67 GiB/节点`；
+  3. **热平衡差**：冷重启后首测 GPU 温区低 `8–11°C`，boost 频段更稳。
+- **工程定论（不要盲抄 vLLM 的 4K 或第三方 UVM DKMS）**：
+  - **保持 `64 KiB` 内核**（Hyperflare 与 DGX OS 7.0 官方基座均面向 64K 页优化，退回 4K 会损失 TLB/UMA 效率）；
+  - **不要给 Hyperflare 装 vLLM 社区的第三方 `nvidia-uvm` DKMS 补丁**（Hyperflare 使用启动期一次性静态显存池分配而非动态按需 UVM 页迁移）；
+  - **三层根治**：① 每次起服前在四机自动执行 `sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory`（固化在 [tools/system/gb10-uma-defrag.sh](../tools/system/gb10-uma-defrag.sh)）；② 四机持久化 `/etc/sysctl.d/99-gb10-uma.conf` 写入 `vm.min_free_kbytes = 262144`（256 MiB，让 `kswapd` 在水位紧张前平滑后台回收而非直接 stall）；③ 连续运行 2–4 周若观察到 `SUnreclaim` 显著累积，花 90 秒按环网顺序干净重启即可满血恢复。
+
+### 70.9.3 客户端/网关接入避坑：`reasoning_effort="auto"` 与 `top_logprobs`
+
+- **CPAMC / OneAPI / 聚合网关报错 HTTP 400**：Hyperflare OpenAI 兼容层接受 `reasoning_effort` 取值 `none / minimal / low / medium / high / xhigh / max`（均返回 HTTP 200），但传入 `"auto"` 会直接返回 **HTTP 400**。在网关自定义模型思考档位时务必**取消勾选 `auto`**。
+- **避免生产流量非必要传 `top_logprobs`**：在长跑未重启重压测试中曾偶发 1 次显式带 `logprobs: true, top_logprobs: 5` 触发 `ring_bidir` RoCE proxy 超时（重启后零复现）；日常 Agent 对话与网关透传不需要开启 `top_logprobs`。
+
+### 70.9.4 15 分钟精简基准 + 45 秒 20 路极限混合暗病探针
+
+- **为什么精简评测**：旧版全矩阵串行测试耗时长达 2+ 小时，且以往对照的官方云锚点停留在旧 `1017`；`v2.3.0` 起统一以最新官方 1214 云（`deepseek-flash`：`qeval 71/75`、`GSM8K 483/500 = 96.6%`）为质量锚点，性能聚焦真实体验最敏感的 10 格（`8K/32K/128K` Prefill + `project-8k C1/C4/C16/C32` + `local-code C1/C4/C16`）与 `C=16` 并发 `GSM8K`。
+- **上线前必跑 45 秒暗病探针**：[tools/perf/mixed_stress_probe.py](../tools/perf/mixed_stress_probe.py) 单轮并发拉起 `64K@0.0 + 128K@1.0 + 12× 思考解码 + 6× 强制 ToolChoice::Named` 共 20 路异构流量，专门在上线前 1 分钟内把长上下文 UMA 溢出、跨 scale 串味、RoCE 环网死锁与工具调用崩溃一次性炸出来（`v2.3.0` 实测 `20/20 PASS in 45.32s, 0 errors`）。

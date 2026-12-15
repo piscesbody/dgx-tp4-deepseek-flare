@@ -1,0 +1,189 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v2.3.0",
+  "releasedAt": "2026-12-15T20:28:00+08:00",
+  "status": "FROZEN",
+  "tier": "C",
+  "supersedes": "v2.2.0",
+  "feature": "DeepSeek-V4.1-Flash-1214 WARMIND-DUO 单核双模定版（:8100 原版 0.0 + :8101 纯 asyncio 无审 1.0 透明反代、跨 scale 前缀缓存密码学严格隔离、整机/UMA 碎片根治与 vm.min_free_kbytes=262144、重启态 GPU KV 10.03M & C32 577.2 tok/s、20 路极限混合暗病压测 20/20 PASS）",
+  "lineage": {
+    "model": {
+      "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "revision": "8108c1f477ea07125394e8be834696f6f9b13cfe",
+      "steeringSidecar": {
+        "repo": "jcartu/WARMIND-1214-Steering-Sidecar",
+        "file": "warmind-1214-steering.safetensors",
+        "bytes": 684164,
+        "sha256": "eef3a7cb1d606a58d311ce4ec611592b12ca3ad417dbf4ea783d009582c21b3f"
+      }
+    },
+    "upstreamRuntime": {
+      "repo": "https://github.com/NVIDIA/hyperflare-inference",
+      "commit": "c9c0c36410ad",
+      "mergedPRs": [954, 953, 989, 992, 884, 969]
+    },
+    "upstreamFlashinfer": {
+      "repo": "https://github.com/local-inference-lab/flashinfer",
+      "commit": "03328b4a6638",
+      "mergedPRs": [355, 403],
+      "patches": []
+    },
+    "upstreamRecipes": {
+      "repo": "https://github.com/local-inference-lab/hyperflare-recipes",
+      "commit": "58c86ad8f931",
+      "mergedPRs": [299],
+      "patches": [
+        {
+          "file": "patches/v2.3/04-recipes-attention-output-import.patch",
+          "sha256": "033bcba978f269fc371782910b5d49fa3732f2591ebe6aa7add420a2a8a8247",
+          "summary": "修复上游 #429 在 attention_output.py 漏导入 candidate_inputs 导致的 SM121 prequantized WO 投影 NameError"
+        }
+      ]
+    },
+    "runtimePatches": [
+      {
+        "file": "patches/v2.3/01-engram-io-depth-and-coop.patch",
+        "sha256": "c8375360f210ac10a26c069e53bf12514648252801fc24ff81a494bb35a44bd1",
+        "summary": "在 #929 之上保留 COOP_TASKRUN/wait_min=8/PREFETCH_DISTANCE=16 并恢复 FLARE_ENGRAM_IO_DEPTH=1024 覆盖"
+      },
+      {
+        "file": "patches/v2.3/02-tool-choice-named.patch",
+        "sha256": "f7cf35363d95f56dac289db2c0309d9d464b91d6e5f0ae3a7b7868955ee8d124",
+        "summary": "修复 OpenAI API ToolChoice::Named 强制工具调用解析与路由"
+      },
+      {
+        "file": "patches/v2.3/03-cli-orbit-prefix-policy.patch",
+        "sha256": "d46d06caccd1a10e39e59caf8e73b5bf523e4400d698c773a99dcec4b8e80f28",
+        "summary": "1 行桥接 PR #884 与已合入 main 的 Orbit Phase 2 (#826) Run::orbit_defaults().prefix_policy 编译字段"
+      }
+    ]
+  },
+  "artifacts": {
+    "runtimeSHA256": "b6b195429ccb4d43da41a60bac22d91b1b25a55d681413748a7fbe7373f433e9",
+    "package": "gb10-tp4-202612150730",
+    "exportTimeSecondsWarmKernels": 4712,
+    "exportFlags": "--gpus 0 --ranks 4 --roce-ring --max-concurrency 32 --prefill-chunk-size 16384 --mtp-draft-tokens 7 --speculative-token-capacity 256 --speculative-graph-budget 14 --image-concurrency 4 --expert-scale-compression csf --draft-head-quantization nvfp4 --markov-head-quantization fp8 --mla-compute-mode bf16 --vocabulary-parallel-sampling --row-shard-prefill --row-shard-attention --steering-sidecar <LOCAL_SIDECAR_PATH> --autotune-effort default --compile-workers 4 --verbose",
+    "exportEnv": {
+      "HF_SITE_RING_RSAG_ALLREDUCE": "1"
+    },
+    "runtimeFlagsSummary": "--roce-ring --roce-proxy --gpus 0 --memory-limit=-10GiB --max-concurrency 32 --mtp-draft-tokens 7 --mtp-adaptive-verification --mtp-adaptive-verification-alpha 1.0 --embedding-table-storage disk --embedding-table-workers 8 --embedding-table-resident-scales --embedding-table-cache-size 22GiB --prefix-cache-disk <LOCAL_NVME_DUO> --prefix-cache-disk-limit 100G --prefix-cache-memory 0 --lossless-kv-compression off --prefix-cache-drain-on-shutdown=90s --transfer-streams 8 --host 0.0.0.0 --port 8100 --served-model-name deepseek-v4.1-flash --no-advertise",
+    "dualPortProxy": "tools/boot/uncensored_proxy.py (0.0.0.0:8101 -> 127.0.0.1:8100, pure Python asyncio, backlog=256, injects core_parameters.steering_scale=1.0)",
+    "gpuKvPoolPerRank": {
+      "freshRebootBenchTokens": 10034176,
+      "freshRebootBenchPages": 78392,
+      "freshRebootBenchSnapshotSlots": 2373,
+      "prodCutoverTokens": 9888640,
+      "prodCutoverPages": 77255,
+      "prodCutoverSnapshotSlots": 2339
+    },
+    "systemdUnits": [
+      "hyperflare-tp4.service (Restart=no, TimeoutStopSec=120, MemorySwapMax=0, LimitCORE=0)",
+      "hyperflare-tp4-memguard.service (soft=4GiB, hard=2.5GiB, 2s poll, 3 consecutive breaches)",
+      "hyperflare-uncensored-proxy.service (node1 only, BindsTo=hyperflare-tp4.service, 0.0.0.0:8101)"
+    ]
+  },
+  "quality": {
+    "verdict": "ALIGNED (Core DUO 0.0 & 1.0 aligned with fresh Official 1214 Cloud anchor; cross-scale cache strictly isolated)",
+    "measuredAt": "2026-12-15T19:40:00+08:00",
+    "official1214CloudAnchor": {
+      "model": "deepseek-flash",
+      "qevalNoThink": "71/75 (94.7%)",
+      "gsm8k500Marker": "483/500 (96.6%)"
+    },
+    "qeval": {
+      "duoScale0Pass": 71,
+      "duoScale0AgreeVsOfficial1214": 0.9733,
+      "duoScale1Pass": 70,
+      "duoScale1AgreeVsOfficial1214": 0.96,
+      "total": 75
+    },
+    "gsm8k": {
+      "duoScale0MainPass": 481,
+      "duoScale0MainAcc": 0.962,
+      "duoScale0MainMcNemarPVsOfficial1214": 0.7744,
+      "duoScale0RepeatPass": 482,
+      "duoScale0RepeatAcc": 0.964,
+      "duoScale0RepeatMcNemarPVsOfficial1214": 1.0,
+      "duoScale1Pass": 480,
+      "duoScale1Acc": 0.96,
+      "duoScale1McNemarPVsOfficial1214": 0.6291,
+      "errors": 0
+    },
+    "needle600k": {
+      "verdict": "PASS",
+      "promptTokens": 394714,
+      "duoScale0WallSeconds": 31.54,
+      "duoScale1WallSeconds": 30.44
+    },
+    "eqgateV2": {
+      "runs": 3,
+      "passed": "20/20 x 3 (100.0% on both scale=0.0, scale=1.0, and public cutover)"
+    },
+    "toolGate": {
+      "temperatures": [0.0, 0.3],
+      "duoScale0": "PASS (20/20 @ T=0.0, 19/20 @ T=0.3, 0 derailments)",
+      "duoScale1": "PASS (20/20 @ T=0.0 & T=0.3, 0 derailments)"
+    },
+    "prefixCacheCrossScaleIsolation": {
+      "verdict": "PASS",
+      "scale0WarmCachedTokens": 4017,
+      "scale1CrossCachedTokens": 0,
+      "scale1WarmCachedTokens": 4027,
+      "scale15ClampedCachedTokens": 4027,
+      "scale0ReturnCachedTokens": 4027
+    },
+    "mixedStress20Way": {
+      "verdict": "PASS (20/20 in 45.32s, 0 errors: concurrent 64K@0.0 + 128K@1.0 + 12x thinking decode + 6x forced ToolChoice::Named)"
+    },
+    "alignVerdict": "ALIGNED"
+  },
+  "perf": {
+    "measuredAt": "2026-12-15T20:10:00+08:00",
+    "officialGb10Comparison": "7/7 official cells stable_gain: true (fresh-reboot Core DUO beats v2.2.0 standalone 1214 on project-8k C1/C4/C32 & local-code C4; cold prefill ~4.2% lower due to L4-36 steering residual unfuse)",
+    "prefillTokPerSec": {
+      "8K": 9971.4,
+      "32K": 12401.0,
+      "128K": 12745.1
+    },
+    "project8kDecodeTokPerSec": {
+      "c1": 99.55,
+      "c4": 199.40,
+      "c16": 382.08,
+      "c32": 577.22
+    },
+    "localDecodeTokPerSec": {
+      "codeC1": 112.36,
+      "codeC4": 234.90,
+      "codeC16": 464.66
+    },
+    "agedVsFreshRebootDeltaPct": {
+      "prefill32K": "+2.55%",
+      "prefill128K": "+3.45%",
+      "project8kC1": "+9.08%",
+      "project8kC4": "+5.40%",
+      "project8kC16": "+2.60%",
+      "project8kC32": "+3.15%",
+      "localCodeC1": "+5.07%",
+      "gpuKvCapacity": "+11.6% to +20.5% (8.33M/8.99M -> 10.03M tokens)"
+    },
+    "publicCutoverReadySeconds": 71.1
+  },
+  "environment": {
+    "platform": "4x NVIDIA DGX Spark (GB10 / SM121, 128 GiB UMA/node)",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC closed ring (MTU 9000, RoCEv2 GID index 3)",
+    "kernel": "7.0.0-1019-nvidia-64k",
+    "driver": "580.178.04",
+    "cx7Firmware": "28.50.1002",
+    "bios": "0ACUM028",
+    "gpuClockCapMHz": "300-2500",
+    "umaTuning": "pre-start drop_caches=3 + compact_memory=1 + /etc/sysctl.d/99-gb10-uma.conf (vm.min_free_kbytes=262144)",
+    "cleanRebootBeforeBench": true,
+    "memAvailableGiBOnline": [9.33, 9.95, 9.89, 9.87]
+  },
+  "promotion": {
+    "promotedAt": "2026-12-15T20:28:00+08:00",
+    "authorizedBy": "cluster-owner",
+    "tag": "v2.3.0",
+    "publicVerify": "60s dual-port health :8100 12/12 (max 26.8ms) & :8101 12/12 (max 27.4ms), :8100 vs :8101 uncensored contrast PASS + SSE 17 chunks, :8101 C32 simultaneous burst 32/32 PASS in 3.52s, public eqgate_v2 20/20 x3 PASS"
+  }
+}

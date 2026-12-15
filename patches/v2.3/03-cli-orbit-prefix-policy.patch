@@ -1,0 +1,12 @@
+diff --git a/flare-cli/src/cli.rs b/flare-cli/src/cli.rs
+index 1111111..2222222 100644
+--- a/flare-cli/src/cli.rs
++++ b/flare-cli/src/cli.rs
+@@ -1553,6 +1553,7 @@ impl Run {
+             prefix_cache_drain_on_shutdown: Some(Duration::from_secs(90)),
+             prefix_cache_drain_max_concurrent: None,
+             prefix_cache_drain_write_budget: None,
++            prefix_policy: PrefixPolicyOptions::default(),
+             transfer_streams: None,
+         }
+     }

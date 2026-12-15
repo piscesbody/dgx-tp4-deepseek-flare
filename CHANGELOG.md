@@ -6,6 +6,22 @@
 
 （空）
 
+## v2.3.0 — 2026-12-15
+
+**DeepSeek-V4.1-Flash-1214 WARMIND-DUO 单核双模定版（tier C 升级）**：三仓同步至 `hyperflare-inference@c9c0c364`（+6 PR）+ `flashinfer@03328b4a`（已原生合入 `#455/#456`，+2 PR）+ `hyperflare-recipes@58c86ad8`（已原生合入 `#377` `alpha_tensor`，+`#299`），编入 `jcartu/WARMIND-1214-Steering-Sidecar`（`684 KB`，显存仅增 `+0.02 GiB`）实现**单份核心同时对外提供 `:8100` 原版（`steering_scale=0.0`）与 `:8101` 纯 `asyncio` 无审反代（`steering_scale=1.0`）**；落地 64K UMA 启动前内存整理 + `vm.min_free_kbytes=262144` 根治长跑碎片衰减；单卡 GPU KV 刷新 **`10.03M tokens`**，Decode 刷新 **`project-8k C1 99.55 / C4 199.40 / C32 577.22 tok/s`**，20 路极限混合压测 `20/20 PASS`，直接清退旧双核释放 `1.26 TiB`。
+
+### Added
+- **`:8101` 纯标准库 `asyncio` 无审透明反代（`tools/boot/uncensored_proxy.py`）**：监听 `0.0.0.0:8101 → 127.0.0.1:8100`，`backlog=256`，自动注入 `core_parameters.steering_scale=1.0` 并透传 SSE 流（附 `X-Hyperflare-Steering-Scale` 响应头），实测 C32 并发突发 **`32/32 PASS in 3.52s`**（取代在 C32 下会触发队列丢包的 `ThreadingHTTPServer`），通过 `BindsTo=hyperflare-tp4.service` 与主服务联动。
+- **GB10 64K UMA 碎片整理与后台回收调优脚本（`tools/system/gb10-uma-defrag.sh`）**：启动前四机自动执行 `sync + drop_caches=3 + compact_memory=1`，并支持 `--install-sysctl` 持久化 `/etc/sysctl.d/99-gb10-uma.conf`（`vm.min_free_kbytes=262144`），消除长跑高阶页碎裂导致的 `-11.6% ~ -20.5%` GPU KV 缩水与 `-0.9% ~ -9.1%` 吞吐衰退。
+- **20 路极限混合暗病探针（`tools/perf/mixed_stress_probe.py`）**：45 秒单轮并发混合发射 `64K@0.0 + 128K@1.0 + 12× 思考解码 + 6× 强制 ToolChoice::Named`，实测 **`20/20 PASS in 45.32s, 0 errors`**，并固化 15 分钟精简基准方案。
+- **v2.3 补丁集（`patches/v2.3/`）与严格收据（`releases/2026-12-15-v2.3-warmind-duo/receipt.json`）**：`flashinfer` 零补丁；`runtime` 3 件（`FLARE_ENGRAM_IO_DEPTH=1024`、`ToolChoice::Named`、1 行 `#884/#826` 桥接）+ `recipes` 1 件（1 行补 `#429` 漏导 `candidate_inputs`）。
+- **实战排障手册扩展（`docs/70-troubleshooting.md` §70.9）**：新增 WARMIND-DUO 单核双模、跨 scale 缓存隔离验证、64K vs 4K UMA 碎裂根因分析、CPAMC/网关 `reasoning_effort="auto"` HTTP 400 避坑与 `top_logprobs` 生产建议。
+
+### Changed
+- **质量锚点全面对齐最新官方 1214 云 API（`deepseek-flash`：`qeval 71/75`、`GSM8K 483/500 = 96.6%`）**：DUO `0.0` 实测 `qeval 71/75`（97.3% 一致）、`GSM8K 481/482`（McNemar `p=0.7744/1.0000`）、`needle 600k 31.54s PASS`、`eqgate_v2 20/20 ×3`、`tool_gate PASS (0 脱轨)`；DUO `1.0` 实测 `qeval 70/75`（96.0% 一致）、`GSM8K 480/500`（`p=0.6291`）、`needle 600k 30.44s PASS`、`tool_gate 20/20 @ T=0.0 & 0.3`；跨 scale 前缀缓存严格隔离（`s=0.0` 热命中 `4,017` → `s=1.0` 跨命中 `0`）。
+- **性能刷新记录**：重启态 GPU KV 达 **`10,034,176 tokens`**（线上稳态 `9,888,640 tokens`）；`project-8k` C1/C4/C16/C32 = **`99.55 / 199.40 / 382.08 / 577.22` tok/s**（C1 +5.5%、C32 达 115.3% 官方基准）；`local-code` C1/C4/C16 = **`112.36 / 234.90 / 464.66` tok/s**；冷 Prefill 8K/32K/128K = **`9,971.4 / 12,401.0 / 12,745.1` tok/s**（109.3% 官方基准；较独立核低 ~4.2% 因 L4–36 residual 注入，0/1 参吞吐零损耗）。
+- **两代收据保留**：`releases/2026-12-13-v2.1-hyperflare-tp4-beta-v2/` 字节不动归档至 `releases/archive/`，顶层常驻 `v2.3.0` 与 `v2.2.0`。
+
 ## v2.2.0 — 2026-12-15
 
 **DeepSeek-V4.1-Flash-1214 升级定版（tier C 升级）**：模型权重全面升级至 **`deepseek-ai/DeepSeek-V4.1-Flash-1214`**（`8108c1f4`），同步 `flashinfer@9c1dd0ac`（含 `#469` / `#502` 等 6 条 SM121 新提交）与 `hyperflare-recipes@07fa087d` + 11 个过审 PR，移除 `dsml.rs` 去重补丁仅保留 2 件极简 Rust 补丁（`patches/v2.2/`）；整机干净重启后 GPU KV 暴涨至 **9.90M tokens（+25.4%）**，Prefill 达 **13.3K–13.4K tok/s**，C4 回满 **196.4 / 232.7 tok/s**，C32 刷新 **568.8 tok/s（峰 578.0）**。
