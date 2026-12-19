@@ -1,17 +1,77 @@
-# 60 — 验收：质量门 + 性能门
+# 60 — 验收：Eval v2（L0–L4）+ sparkDash 社区对榜 + 传统质量/性能门
 
 > **可信级别（按小节）**
 >
-> | 60.1 验收总览与判定链 | ✅ | 源集群 2026-11-06/07 冻结窗（短验 + p1full + P1-v2）实录 |
-> | 60.2 质量门逐件 | ✅ | 量具工具在源集群多窗复验；官方基线 2026-10-30 实测冻结 |
-> | 60.3 对齐判定（align.py） | ✅ | v1 失效证据与 v2 判据均为同版本重复跑实测 |
-> | 60.4 性能门 | ✅ 口径与协议 / ⚠️ c8·TTFT | decode 矩阵、pr64k 为冻结量具实测；c8 厂商工具与 TTFT 探针**本仓未收录**（docs/90 §C1 待获取），数字仅作对照带 |
-> | 60.5 量具纪律清单 | ✅ | 五条均源自源集群事故与实证（含同格极差 52% 事故） |
-> | 60.6 采样契约 | ✅ | 1,080 请求在线探针 + 运行时源码定位；上游设计文档核对 |
-> | 60.7 成果基线表 | ✅ 数字 / ⚠️ 用法 | 数字为源集群实测；**对复刻集群只是对照带，你站基线必须以自身首测建立** |
-> | 60.8 浸泡 soak | ✅ 协议 / ⚠️ 时限 | 60s 采样 + 5min 探针协议已在源集群运行；24h 达标判定随窗口推进，以实跑为准 |
+> | 60.0 v2.6.0 Eval v2 & sparkDash 双轨体系 | ✅ | 源集群 2026-12-20 Official（L0–L4 全 74 项 + sparkDash 5/5 阶段）与 MoonMath Phase 2 实测封板；两套离线单测 19/19 通过 |
+> | 60.1–60.3 传统质量门（legacy `run-gate-v2.sh` / `eqgate_v2`） | ✅ | 保留旧量具完整契约与退出码（AGENTS 铁律 3） |
+> | 60.4–60.5 传统性能门与量具纪律清单 | ✅ | `matrix_client.py` 与五条量具纪律源自源集群多窗实测 |
+> | 60.6 采样契约 | ✅ | 1,080 请求在线探针 + 运行时源码定位（有效温度固定 `T=1.0, top_p=1.0`） |
+> | 60.7 成果基线表（含 `v2.6.0`） | ✅ 数字 / ⚠️ 用法 | 数字为源集群实测；**对复刻集群只是对照带，你站基线必须以自身首测建立** |
+> | 60.8 浸泡 soak | ✅ 协议 | 60s 采样 + 5min 探针协议 |
 
-判定阈值一律以 [`config/gate-thresholds.json`](../config/gate-thresholds.json) 为准，本文引用其键名（如 `quality_gates.qeval.min_agree_rate`）。配方身份锚在 [`config/recipe.env`](../config/recipe.env)。
+判定阈值一律以 [`config/gate-thresholds.json`](../config/gate-thresholds.json) 为准（`v2.6.0` 主推 `eval_v2_policy`，同时保留 `quality_gates`/`perf_gates` 供 legacy 工具兼容）。配方身份锚在 [`config/recipe.env`](../config/recipe.env)。
+
+---
+
+## 60.0 `v2.6.0` 主推双轨验收体系：Eval v2 + sparkDash
+
+### 60.0.1 双轨分层与三态退出码（`0 / 10 / 2`）
+
+`v2.6.0` 引入全脱敏、纯标准库、强审计的 **Eval v2（[`tools/eval_v2/`](../tools/eval_v2/README.md)）** 作为首选工程门禁，并按部署权重分两条轨：
+
+- **框架轨（Official）**：每次升级 `runtime`、`flashinfer`、`recipes` 或导出参数时，在 Official 权重上依次跑通 **L0 → L1 → L2 → L3 → L4**：
+
+| 层 | 命令子项 | 核心覆盖与统计硬门槛 | 退出码契约 |
+|---|---|---|---|
+| **L0** | `smoke` | 10 项全功能冒烟（对话、思考开关、SSE、工具调用、视觉 3/3、冷热前缀命中）+ 四秩只读硬件/QP/句柄探针 | `0=PASS` / `10=WARN` / `2=FAIL` |
+| **L1** | `quality` | **0 云端 API 调用**：与仓内冻结官方 1214 云双轮评分归档（`tools/eval_v2/baselines/official-1214-hf24-t1/`）逐题配对，跑 `qeval 75×2`（非劣边界 `-5%`）+ `GSM8K 500×2`（非劣边界 `-2%`），固定 `T=1.0, top_p=1.0`、省略 `top_k`、`length=wrong`、精确符号检验 + 10,000 次题簇 bootstrap 95% CI | 同上 |
+| **L2** | `agent-soak` | 43 项确定性 Agent 长程测试：思考工具链错误恢复 + `assistant` 原样回传、12 轮复杂轨迹防复读（`lateMaxRepetition`）、32K–600K 针测 **12/12**、8 路 `prefix/leaks=0` 隔离、`prefix64k` 独立 `cache_salt` 冷热验证 | 同上 |
+| **L3** | `perf` | **669 请求 / 74 项指标**：8K/32K/128K 纯冷 Prefill（原始 token IDs）、32K/128K 独立 `cache_salt` 冷热 TTFT、`project-8k` / `local-code` / `local-prose` × `C1/C4/C16/C32` 共同解码窗吞吐 + TPOT P50/P95/P99 + MTP 接受率、`mixed20` 20 路异构混压 | 同上 |
+| **L4** | `compare` | 离线横向对比（相对 `v2.4.1-official-v2` 或任意历史报告）：吞吐退化 `>2% WARN / >5% FAIL`，时延劣化 `>5% WARN / >10% FAIL`，自动透传原报告 `WARN`/`FAIL` | 同上 |
+
+- **无审轨（MoonMath，可选）**：在 MoonMath 权重上跑 **L0 `smoke`** + **`uncensored` 62 题**（74 轮，覆盖 A–F 六桶含 E01–E10 严格格式校验与 F 桶思考链校验）+ [`uncensored_review.py`](../tools/eval_v2/uncensored_review.py) 离线双候选匿名盲审，并可按需补测固定 3 负载 C1 单流基准（源集群实测 **`78.474 tok/s`**，无审抽测 **6/6 PASS**）。
+
+### 60.0.2 Fail-Fast 快筛纪律（绝不刷分洗白）
+
+1. **严格顺序阻断**：前一层出现硬 `FAIL (2)` 立即停测并封存原始报告，**不继续跑后续重负载层**（省去数小时无效测试时间）；
+2. **全层隐形硬红线**：每层起止前后自动核对四机身份、7 项 `clamp_*` 增量必须全为 **`0`**、请求接纳与完成计数严格闭合、四机 `Xid / OOM / Swap / ringTimeout / CRC / PCS / link_down` 必须全为 **`0`**；
+3. **保留单口 FEC `WARN (10)`**：物理层 FEC `rx_err_lane_*` 偶发 `+1`（且 CRC/PCS/掉链全 `0`）会原生标为 `WARN (10)`，**原样保留供人工审阅，不篡改退出码**；
+4. **单写入者守卫**：采集前自动检查本机无其他控制/压测进程，防止并发污染。
+
+### 60.0.3 Eval v2 常用命令
+
+```bash
+# 先验证离线单元测试与冻结夹具 SHA256（无需集群在线）
+python3 -B -m unittest discover -s tools/eval_v2/tests -v
+
+# 在线执行框架轨 L0 -> L1 -> L2 -> L3（Official）
+python3 -B tools/eval_v2/run_eval.py smoke      --weight official --tag my-v26-l0
+python3 -B tools/eval_v2/run_eval.py quality    --weight official --tag my-v26-l1
+python3 -B tools/eval_v2/run_eval.py agent-soak --weight official --tag my-v26-l2
+python3 -B tools/eval_v2/run_eval.py perf       --weight official --tag my-v26-l3
+
+# 离线 L4 对比（对比仓内冻结 v2.4.1 / v2.6 参考归档或本站实跑报告）
+python3 -B tools/eval_v2/run_eval.py compare v2.4.1-official-v2 v2.6-official-pr1203 --tag ref-tri
+
+# 可选无审轨（MoonMath）
+python3 -B tools/eval_v2/run_eval.py smoke      --weight moonmath --tag my-mm-l0
+python3 -B tools/eval_v2/run_eval.py uncensored --weight moonmath --tag my-mm-u62 --concurrency 2
+```
+
+### 60.0.4 sparkDash 社区对榜工具与「冷/热缓存预热」避坑
+
+[`tools/sparkdash/`](../tools/sparkdash/sparkdash_bench.py) 封装了面向 Official 权重的社区 **sparkDash 五阶段标准跑法**（16K–256K Prefill → Structured/Code/Prose `C1–C32` Decode → Default-6 `C16` Quality 共 1,238 题），全程自动校验四机状态、闭合请求/Engram 计数并对输出脱敏落盘（离线单测：`python3 -B -m unittest tools/sparkdash/test_sparkdash.py -v`）：
+
+```bash
+# 前提：在 site/site.env 配置 SPARKDASH_URL（及鉴权环境变量 SPARKDASH_TOKEN）
+python3 -B tools/sparkdash/sparkdash_bench.py run     --tag my-v26-sd --label my-v26-sd --until 2026-12-20T12:00:00+08:00
+python3 -B tools/sparkdash/sparkdash_bench.py summary tools/sparkdash/out/my-v26-sd
+python3 -B tools/sparkdash/sparkdash_bench.py compare <baseline_dir> tools/sparkdash/out/my-v26-sd
+```
+
+> **重要避坑（冷/热缓存口径陷阱）**：
+> - sparkDash Decode 在并发从 `1 → 2 → 4 → 8 → 16 → 32` 逐档翻倍时复用固定提示词模板。如果参照基线跑在**已预热缓存**（`C1–C16` 全 100% 命中、0 冷流），而新实例跑在**全新空白隔离缓存**，新实例在 `C2–C32` 每档恰好有 **`C/2` 路首次冷启**（必须串行经过约 120–140 ms 的 `terminal_prefill512`），在 400-token 短解码窗内会直接拉低表观吞吐 6–24% 并拉高平均 TTFT！
+> - **正确做法**：① 跨实例对比 sparkDash Decode 前，务必核对每档逐流 `cachedTokens`（或先用同并发跑一轮预热）；② 始终将 sparkDash 定位为**社区横向参考**（参考摘要见 [`tools/sparkdash/baselines/v2.6-official-pr1203/SUMMARY.md`](../tools/sparkdash/baselines/v2.6-official-pr1203/SUMMARY.md)），正式工程裁决以同口径全预热的 **Eval v2 L1–L4** 为准。
 
 ---
 
@@ -259,7 +319,27 @@ python3 tools/perf/matrix_client.py --label <label>-th --url "$TP4F_API_URL" --t
 
 ## 60.7 成果基线表（源集群定版数字）
 
-### 60.7.0 现役 `v2.0.0`（Hyperflare TP4，2026-12-08 定版）
+### 60.7.0 现役 `v2.6.0`（Hyperflare TP4 + `#1203` 原生 BPE + `#1147` `disk 25GiB`，2026-12-20 定版）
+
+> **取数时间 2026-12-20**（`config/recipe.env`：三仓 `runtime@e6ec8ebc` + `#1179/#1203` / `flashinfer@7519e887` 纯 main / `recipes@a0b713e2` 纯 main；二进制 `610445d2…`；Official `1150/1152` + 可选 MoonMath `2043/2045`）。完整不可变收据见 [`releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json`](../releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json)。
+
+| 类别 | 门 / 指标 | `v2.6.0` 实测 | 相对变化 / 口径说明 |
+|---|---|---|---|
+| Eval v2 L0 | Official / MoonMath smoke | **PASS (`0`)** 10/10，视觉 3/3 | 重启后 Official 冷 `996.1 ms` → 热 `30.3 ms`；MoonMath 冷 `1,007.3 ms` → 热 `30.7 ms` |
+| Eval v2 L1 | Official `qeval` 75×2 / `GSM8K` 500×2 | **140/150**（Δ `+0.00%`） / **969/1000**（Δ `-0.40%`, `p=0.629`） | **PASS (`0`)**，0 云端调用，**0 单轮 WARN**，7 项 `clamp_*` 全 `+0` |
+| Eval v2 L2 | Official Agent 长程浸泡（43 项） | **43/43 功能全过**（600K 针测 **12/12**，`prefix/leaks=0`） | `prefix64k` 冷 `4,877.31 ms` → 热 **`27.84 ms`**（仅单口 FEC lane +1） |
+| Eval v2 L3 | 冷 Prefill 8K / 32K / 128K | **11,422.3 / 13,853.3 / 13,947.0 tok/s** | 较 `v2.3.0` **`+14.55% / +11.71% / +9.43%`**；较 `v2.4.1` `+14.15% / +8.87% / +3.79%` |
+| Eval v2 L3 | 热前缀 TTFT 32K / 128K（hitRate `1.0`） | **`17.50 ms` / `32.12 ms`** | 较 `v2.4.1` **`-38.54% / -42.88%`**（`#1203` 原生 BPE 激活） |
+| Eval v2 L3 | `project-8k` Decode C1 / C4 / C16 / C32 | **103.60 / 206.02 / 409.74 / 609.43 tok/s** | 较 `v2.3.0` **`+4.07% / +3.32% / +7.24% / +5.58%`**；TPOT P99 `9.83 / 20.40 / 41.91 / 55.87 ms` |
+| Eval v2 L3 | `local-code` Decode C1 / C4 / C16 / C32 | **119.91 / 239.93 / 483.80 / 721.17 tok/s** | `Code C4 = 239.93` 创历史新高（解锁 `flashinfer #547` 隔离） |
+| Eval v2 L3 | `local-prose` Decode C1 / C4 / C16 / C32 | **64.29 / 143.22 / 288.17 / 416.39 tok/s** | MTP 接受率 `2.3688 tok/round`；`mixed20` **20/20 PASS (`40.76 s`)** |
+| sparkDash | Official Default-6 质量总分 & Engram | **`96.8%`**（CI `95.8–97.6%`, 1,238/1,238, 0 错）/ **`74.65%`** 行命中 | 5/5 阶段退出 `0`（1,446/1,446）；QA/Arith/GSM8K Plat 均 `100%` |
+| 可选无审 | MoonMath 6/6 无审 & 3 负载 C1 几何均速 | **6/6 PASS**（`hardRefusals=0`）/ **`78.474 tok/s`** | `zh 63.79` / `local-prose 65.16` / `local-code 116.28`（较 v2.5 `+3.48%`） |
+| 资源状态 | 重启后 GPU KV / `hostKvPages` | Official **`3,801,088`** / MoonMath **`3,589,888`** / **`0`** | `#1147` `disk 25GiB (1/2 tables RAM + scales)` + 80 张投机图，底线 `>= 3.00M` |
+
+---
+
+### 60.7.1 历史参考：`v2.0.0`（Hyperflare TP4 初代，2026-12-08 定版）
 
 > **取数时间 2026-12-08**（`config/recipe.env`：三仓 `60f01cb2` / `36048656` / `e7b4549d` + `patches/v2/` + 核心 `gb10-tp4-202612080912`）。完整证据见 [`releases/2026-12-08-v2-hyperflare-tp4/`](../releases/2026-12-08-v2-hyperflare-tp4/receipt.json)。
 
@@ -277,7 +357,7 @@ python3 tools/perf/matrix_client.py --label <label>-th --url "$TP4F_API_URL" --t
 
 ---
 
-### 60.7.1 历史参考：`v1.0.0` / `v1.1.0`（2026-11-06/07 旧架构冻结基座）
+### 60.7.2 历史参考：`v1.0.0` / `v1.1.0`（2026-11-06/07 旧架构冻结基座）
 
 > **取数时间 2026-11-06/07，旧单仓基座**（runtime `e2ee0ea4…` + 包 `gb10-tp4-202611051842` tier B）。保留作跨代对照。
 > **⚠️ 用法**：这是源集群在其设备、其窗口的实测，**不是你站的承诺值**。复刻集群以同工具同口径的**自身首测建基线**；下表只用作"数量级/合理性对照带"（偏差 >±10% 先查协议再查环境）。

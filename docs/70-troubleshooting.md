@@ -389,3 +389,41 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
 
 - **为什么精简评测**：旧版全矩阵串行测试耗时长达 2+ 小时，且以往对照的官方云锚点停留在旧 `1017`；`v2.3.0` 起统一以最新官方 1214 云（`deepseek-flash`：`qeval 71/75`、`GSM8K 483/500 = 96.6%`）为质量锚点，性能聚焦真实体验最敏感的 10 格（`8K/32K/128K` Prefill + `project-8k C1/C4/C16/C32` + `local-code C1/C4/C16`）与 `C=16` 并发 `GSM8K`。
 - **上线前必跑 45 秒暗病探针**：[tools/perf/mixed_stress_probe.py](../tools/perf/mixed_stress_probe.py) 单轮并发拉起 `64K@0.0 + 128K@1.0 + 12× 思考解码 + 6× 强制 ToolChoice::Named` 共 20 路异构流量，专门在上线前 1 分钟内把长上下文 UMA 溢出、跨 scale 串味、RoCE 环网死锁与工具调用崩溃一次性炸出来（`v2.3.0` 实测 `20/20 PASS in 45.32s, 0 errors`）。
+
+---
+
+## 70.10 `v2.6.0` 专项排障与运维避坑（2026-12-20）
+
+### 70.10.1 `#1147` 退役 `hybrid` 与 `disk 25GiB` 的 GPU KV 容量 vs 性能权衡
+
+- **症状**：升级到 `v2.6.0` 二进制后若沿用旧 `--embedding-table-storage hybrid` 参数，启动直接报错退出；切换为 `--embedding-table-storage disk --embedding-table-cache-size 25GiB --embedding-table-resident-scales` 后，单卡 GPU KV 落于 `3.59M–3.80M`（低于 `v2.3.0` 的 `~10M`）。
+- **根因**：上游 `runtime#1147` 折叠整表晋升进 `disk` 路径，`25GiB` 配置会将 `1/2` Engram 大表与全部 scale 常驻内存（日志可见 `24.3 GiB · disk (1/2 tables RAM, disk+RAM scales) · 2162 MiB row cache`），再叠加 80 张 packed-speculative 图占用，有意把部分富余 KV 容量让渡给常驻 Engram 与高并发投机图，换取冷预填、全并发解码与 Engram 行命中率（`74.65%`）全面跃升。
+- **判别与处置**：只要 **`gpuKvTokens >= 3,000,000` 且 `hostKvPages == 0`** 即完全达标（相当于 3.6–3.8 个完整 1M 上下文并发）；禁止把 `--embedding-table-storage` 退回已退役的 `hybrid`，也不要盲目调小 `--memory-limit` 侵占宿主机 10 GiB 安全余量。
+
+### 70.10.2 长跑 25h+ 不可回收 Slab 累积致 GPU KV 略低于 `3.00M`（四机有序重启根治）
+
+- **症状**：同启动连续运行 25 小时以上并经历多轮导出/切换后，空闲 `drop_caches + compact_memory` 已执行，但新启服务的 `gpuKvTokens` 落于 `2.91M–2.99M`（仅差 `7–25 MiB` 触不到 `3,000,000` 底线）。
+- **最快判别**：在 `node1`（承载主秩与元数据服务）查看 `awk '/^(MemAvailable|SUnreclaim):/' /proc/meminfo`——若 `SUnreclaim` 累积至 `~800–900 MiB`（正常干净态约 `480 MiB`）且空闲 `MemAvailable` 落于 `118.8 GiB` 左右，即为内核不可回收 Slab 累积叠加 `v2.6` 稍高基线占用所致。
+- **处置**：**绝不放宽 `3.00M` 底线，也不要反复重载刷分**；先优雅 `stop` 整组，经人工确认后按 **`rank 3 → 2 → 1 → 0`** 顺序对四机执行一次有序重启（源集群实测：`node1` `SUnreclaim` 从 `845 MiB` 回落至 **`480.5 MiB`**，四机空闲 `MemAvailable` 恢复至 **`119.73–120.07 GiB`**），重启后核对 `7.0.0-1019-nvidia-64k`、RoCE 4 链 16 口、clock cap 与 linger 全绿，再直接复用已预分发核心上线，GPU KV 一次回升至 **Official `3,801,088` / MoonMath `3,589,888`**。
+
+### 70.10.3 `#1178` 退役 `--mtp-adaptive-verification-alpha` 致四秩启动退出 `2`
+
+- **症状**：用旧版 systemd 模板或脚本启动 `v2.6.0` `flare` 时，四秩启动瞬间退出码 `2`，报不识别 `--mtp-adaptive-verification-alpha`。
+- **根因**：上游 `runtime#1178` 已移除该参数（运行时内部默认即 `1.0`）。
+- **处置**：重新运行本仓 `v2.6.0` 的 `tools/boot/render-systemd-units.sh` 或 `tools/boot/hyperflare_ctl.py install` 刷新四机单元文件即可。
+
+### 70.10.4 CX7 `--stage-only` 预分发必须显式传 `--tensor-parallel 4`
+
+- **症状**：执行 `--stage-only` 预分发大核心时，rank 0 报仅有 TP4 部署、找不到 1-GPU 部署并退出 `1`；或跳过预分发直接在线 `start`/`switch` 时触发 `invalid or duplicate core source channel`。
+- **根因**：非 `--prestaged` 的 `rank 0` 未显式指定 TP 时，上游部署选择器会按本机 1 张 GPU 过滤掉 TP4 核心；而在线直接跨 CX7 分发大核心存在偶发通道冲突。
+- **处置**：预分发阶段保留每机 `--gpus 0` 并强制追加 **`--stage-only --tensor-parallel 4`**（本仓 `boot-cluster.sh.template prestage` 与 `hyperflare_ctl.py prestage` 已内置），随后四秩逐机 `flare inspect` 验签，正式起服一律带 **`--prestaged`**。
+
+### 70.10.5 Fail-Fast 快筛纪律与 `#540` cubin 审计
+
+- **原则**：① 任何导出产物上线前先核四秩 cubin（`135` 图/秩、`#540` 单生产者 SWA32 在首次 wait 前分流）；② Eval v2 按 L0 → L1 → L2 → L3 顺序执行，任一层硬 `FAIL (2)`（或 `7 项 clamp_*` 非零、硬件硬错非零）立即停止后续重负载层并封存失败收据，禁止重跑洗白。
+
+### 70.10.6 sparkDash Decode 对比出现「表观吞吐偏低 6–24%」（冷/热缓存半冷陷阱）
+
+- **症状**：同一套在 Eval v2 L3 全部 PASS 的新实例，在全新空白隔离前缀缓存上首次跑 sparkDash Decode，C2–C32 表观吞吐比预热过的旧基线低 6–24%、平均 TTFT 高出数倍，而 Structured C1 / Prose C1 却完全持平或领先。
+- **最快判别**：核对 `raw/{structured,code,prose}.json` 中每档逐流的 `cachedTokens`——若旧基线 `C1–C16` 为 `100%` 全热命中，而新实例 `C2–C32` 恰有一半（`C/2`）流 `cachedTokens` 接近 0（半冷），即为缓存预热口径不一致所致（每路冷流必须串行过 `terminal_prefill512` 约 120–140 ms，严重挤压 400-token 短解码窗）。
+- **处置**：跨实例用 sparkDash 对比 Decode 前，务必先对新实例跑一轮对应并发的预热或直接核对同命中率档位；正式工程性能裁决统一以全预热共同解码窗的 **Eval v2 L3** 为准。

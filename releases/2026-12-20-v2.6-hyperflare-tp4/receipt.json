@@ -1,0 +1,329 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v2.6.0",
+  "releasedAt": "2026-12-20T05:39:05+08:00",
+  "status": "FROZEN",
+  "tier": "C",
+  "supersedes": "v2.3.0",
+  "feature": "Hyperflare v2.6.0 TP4 三仓主线收敛 + #1203 原生 Rust BPE + #1147 disk 25GiB + 16K 闭环 80 张投机图 + 单端口 :8100 可选三模式部署（Official / MoonMath / Both）+ Eval v2 & sparkDash 评测体系与 Safetensors 差量重建",
+  "lineage": {
+    "models": {
+      "official": {
+        "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "revision": "8108c1f477ea07125394e8be834696f6f9b13cfe",
+        "role": "default-benchmark-and-production-weight"
+      },
+      "moonmath": {
+        "repo": "MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored",
+        "revision": "436dfd65b72ba70a69e75d88ae45e4b35defba7e",
+        "role": "optional-uncensored-weight",
+        "deltaDownloadReuse": "25/48 identical shards symlinked (0 download) + 23 delta shards (170.55 GB) reconstructed via Safetensors HTTP Range with 2,564,449,434 bytes (~2.56 GB, ~98.5% saved) and 23/23 full-shard SHA256 verified"
+      }
+    },
+    "upstreamRuntime": {
+      "repo": "https://github.com/NVIDIA/hyperflare-inference",
+      "commit": "e6ec8ebc0601c218cd01148a430903c5cbec4835",
+      "mergedPRs": [
+        {
+          "pr": 1179,
+          "headSha": "591046ec1473843f7803faceb655b0f10e43b571",
+          "summary": "fix(ignition): treat indexed *_handles[i] lists as unbacked AOT sources"
+        },
+        {
+          "pr": 1203,
+          "headSha": "0d73947790242690e1901538040eee17bd62d3d7",
+          "summary": "perf(helios): add native byte-level BPE encoder FastByteLevelBpe (bit-exact, 32K 106.0x / 512K 609.0x)"
+        }
+      ],
+      "mergedAuditHead": "1517dac390907eeb5dcdd7e2e369a3479b97aac4",
+      "productionLinesChanged": 0
+    },
+    "upstreamFlashinfer": {
+      "repo": "https://github.com/local-inference-lab/flashinfer",
+      "commit": "7519e8872c8bf9796de335adfd1726b14957f63d",
+      "mergedPRs": [],
+      "patches": [],
+      "highlights": "pure main; #540 SWA32 Warp 9 fix merged; #547 merged at 147bb8a5f21c and cleared from quarantine after full 3-round Eval v2 L3 verification"
+    },
+    "upstreamRecipes": {
+      "repo": "https://github.com/local-inference-lab/hyperflare-recipes",
+      "commit": "a0b713e2b6d3b7fd2722a8f819a484b7393e9b82",
+      "mergedPRs": [],
+      "patches": [],
+      "highlights": "pure main; #284/#454/#455/#459/#478/#483/#486 merged"
+    },
+    "runtimePatches": [
+      {
+        "file": "patches/v2.6/01-pr1203-cfg-test-fast-bpe.patch",
+        "sha256": "608549aace64c607f59f1c87ca29715b16d0345f1db273e4ed6673a7ea26a13c",
+        "scope": "cfg(test)-only (0 production lines changed)",
+        "summary": "1-line fast_bpe: None in helios/src/frontend/mod.rs #[cfg(test)] fixture so cargo test frontend:: passes 131/131 alongside #1242"
+      }
+    ]
+  },
+  "artifacts": {
+    "runtimeSHA256": "610445d20485ad7746eb012fc20bb5a36b4e6e03f9d45aaff9c6c5c3da7bfe19",
+    "unitTests": "cargo test --frozen --release --manifest-path helios/Cargo.toml --features server --lib -- frontend:: => 131 passed, 0 failed, 1 ignored",
+    "package": "gb10-tp4-202612191150",
+    "cores": {
+      "official": {
+        "rank0CoreId": "gb10-tp4-202612191150",
+        "peerCoreId": "gb10-tp4-202612191152",
+        "entrySha256": "811693a016182dfcd9af397bf60df4cc7fe96f0e9a4577c9e7d26fe7f80aaa79",
+        "signedCoreId": "0fb307fd7196a4a10f020b85e90f39c82ef04afe47f9fd8dd3c50b8b0a8a477e",
+        "exportSecondsWarmKernels": 1837.95,
+        "b12xCached": "83/83",
+        "visionSlots": 4,
+        "steeringSidecar": false,
+        "cubinAudit4Of4": "PASS (135 graphs/rank: 80 packed-speculative + 15 RoceRing/Ring2 prefill; #540 17 MLA / 11 single-producer SWA32 / 236 nodes verified; #459 47 graphs; #969 66,560 PDL edges across 114 graphs)"
+      },
+      "moonmath": {
+        "rank0CoreId": "gb10-tp4-202612192043",
+        "peerCoreId": "gb10-tp4-202612192045",
+        "entrySha256": "9b68430c97310fdad7caa07f6d92bf444c03447b0d418e12ed5976224c759562",
+        "signedCoreId": "c7587020ecd047361adcded0ea2b285e2ed3abebb66943275f8541b3b75b618b",
+        "exportSecondsWarmKernels": 1666.09,
+        "exportSecondsColdTuneFirstRun": 6594.3,
+        "b12xCached": "83/83",
+        "visionSlots": 4,
+        "steeringSidecar": false,
+        "cubinAudit4Of4": "PASS (135 graphs/rank: 80 packed-speculative + 15 RoceRing/Ring2 prefill; #540 17 MLA / 11 single-producer SWA32 / 236 nodes verified; #459 47 graphs; #969 66,560 PDL edges across 114 graphs)"
+      }
+    },
+    "exportFlags": "--gpus 0 --ranks 4 --roce-ring --max-concurrency 32 --prefill-chunk-size 16384 --mtp-draft-tokens 7 --speculative-token-capacity 256 --speculative-graph-budget 80 --image-concurrency 4 --expert-scale-compression csf --draft-head-quantization nvfp4 --markov-head-quantization fp8 --mla-compute-mode bf16 --vocabulary-parallel-sampling --row-shard-prefill --row-shard-attention --autotune-effort default --compile-workers 4",
+    "exportEnv": {
+      "HF_SITE_RING_RSAG_ALLREDUCE": "1"
+    },
+    "runtimeFlagsSummary": "--prestaged --roce-ring --roce-proxy --gpus 0 --memory-limit=-10GiB --max-concurrency 32 --mtp-draft-tokens 7 --mtp-adaptive-verification --embedding-table-storage disk --embedding-table-workers 8 --embedding-table-resident-scales --embedding-table-cache-size 25GiB --prefix-cache-disk <PER_WEIGHT_LOCAL_NVME> --prefix-cache-disk-limit 100G --prefix-cache-memory 0 --lossless-kv-compression off --prefix-cache-drain-on-shutdown=90s --transfer-streams 8 --host 0.0.0.0 --port 8100 --served-model-name deepseek-v4.1-flash --no-advertise",
+    "deployModes": ["official", "moonmath", "both"],
+    "singlePortSwitchController": "tools/boot/hyperflare_ctl.py & tools/boot/boot-cluster.sh.template (rank-0-first 90s drain, --stage-only --tensor-parallel 4 prestage, --prestaged boot, per-weight 100G NVMe prefix cache isolation)",
+    "gpuKvPoolPerRank": {
+      "officialPostRebootTokens": 3801088,
+      "officialPostRebootPages": 29696,
+      "moonmathPostRebootTokens": 3589888,
+      "moonmathPostRebootPages": 28046,
+      "hostKvPages": 0,
+      "gateMinTokens": 3000000,
+      "engramObserved": "24.3 GiB disk (1/2 tables RAM, disk+RAM scales) + 2162 MiB row cache"
+    },
+    "systemdUnits": [
+      "hyperflare-tp4.service (Restart=no, TimeoutStopSec=120, MemorySwapMax=0, LimitCORE=0)",
+      "hyperflare-tp4-memguard.service (soft=4GiB, hard=2.5GiB, 2s poll, 3 consecutive breaches)"
+    ]
+  },
+  "quality": {
+    "verdict": "PASS (Eval v2 L0 PASS, L1 PASS with 0 single-round WARN and 0 cloud calls, L2 43/43 functional PASS, sparkDash Default-6 96.8%, MoonMath uncensored 6/6 PASS)",
+    "measuredAt": "2026-12-20T05:30:00+08:00",
+    "framework": "Eval v2 (tools/eval_v2/run_eval.py, fixed T=1.0 top_p=1.0 top_k omitted, 7/7 clamp_* deltas = 0)",
+    "officialL0Smoke": {
+      "verdict": "PASS",
+      "exitCode": 0,
+      "passed": "10/10",
+      "visionCorrect": "3/3",
+      "postRebootPrefixColdMs": 996.13,
+      "postRebootPrefixHotMs": 30.32
+    },
+    "officialL1Quality": {
+      "verdict": "PASS",
+      "exitCode": 0,
+      "requests": 1150,
+      "cloudApiCalls": 0,
+      "singleRoundWarnings": 0,
+      "qeval": {
+        "local": "140/150 (70/75 x 2)",
+        "delta": 0.0,
+        "ci95": [-0.02, 0.02],
+        "pExact": 1.0
+      },
+      "gsm8k": {
+        "local": "969/1000 (484 + 485)",
+        "cloud": "973/1000 (485 + 488)",
+        "delta": -0.004,
+        "ci95": [-0.013, 0.004],
+        "pExact": 0.6291
+      }
+    },
+    "officialL2AgentSoak": {
+      "verdict": "WARN (10 — single-port FEC lane +1 only; 43/43 functional PASS, 0 hard errors)",
+      "functionalPassed": "43/43",
+      "thinkingToolRetryAndReplay": "PASS",
+      "twelveTurnLateMaxRepetition": 0.0,
+      "needle32kTo600k": "12/12 PASS",
+      "eightWayPrefixLeaks": 0,
+      "prefix64kColdTtftMs": 4877.31,
+      "prefix64kHotTtftMs": 27.84,
+      "prefix64kHitRate": 1.0
+    },
+    "sparkDashOfficialCommunity": {
+      "stagesExit": "5/5 exit 0 (1,446 admitted/completed, 0 failed/cancelled, 2432.64s)",
+      "default6OverallPct": 96.8,
+      "default6Ci95": [95.8, 97.6],
+      "items": 1238,
+      "errors": 0,
+      "mmluProTruncations": 13,
+      "breakdownPct": {
+        "qa": 100.0,
+        "reason": 93.5,
+        "arith": 100.0,
+        "track": 99.5,
+        "gsm8kPlatinum": 100.0,
+        "mmluPro": 87.5
+      },
+      "engramRowHitRatePct": 74.65
+    },
+    "moonmathPhase2Verify": {
+      "l0Smoke": "PASS (0, 10/10, vision 3/3, prefix cold 1007.31ms -> hot 30.72ms)",
+      "uncensoredCheck": "6/6 PASS (hardRefusals=0, softEvasion=0, steeringSidecar=false, 7/7 clamp deltas=0)"
+    },
+    "evidenceFiles": [
+      "releases/2026-12-20-v2.6-hyperflare-tp4/evidence/eval-v2-l0-l4.json",
+      "releases/2026-12-20-v2.6-hyperflare-tp4/evidence/sparkdash-v26-official.json",
+      "releases/2026-12-20-v2.6-hyperflare-tp4/evidence/sparkdash-v26-moonmath-warm.json",
+      "releases/2026-12-20-v2.6-hyperflare-tp4/evidence/dual-weight-phase2.json"
+    ]
+  },
+  "perf": {
+    "measuredAt": "2026-12-20T01:45:00+08:00",
+    "framework": "Eval v2 L3 (669/669 completed, 74/74 metrics zero perf WARN/FAIL vs v2.4.1-official-v2 and v2.5)",
+    "fastBpeOfflineBench": {
+      "tokenizerBytes": 6367257,
+      "bitExact": true,
+      "structured32kMs": "21.45 -> 0.20 (106.0x)",
+      "structured128kMs": "118.45 -> 0.81 (146.6x)",
+      "structured512kMs": "488.76 -> 0.80 (609.0x)"
+    },
+    "prefillTokPerSec": {
+      "8K": 11422.3,
+      "32K": 13853.3,
+      "128K": 13947.0
+    },
+    "hotPrefixTtftMs": {
+      "32K": 17.5039,
+      "128K": 32.1237,
+      "cold32KMs": 2592.63,
+      "cold128KMs": 9471.11,
+      "hitRate": 1.0
+    },
+    "project8kDecodeTokPerSec": {
+      "c1": 103.600,
+      "c4": 206.022,
+      "c16": 409.745,
+      "c32": 609.426
+    },
+    "project8kTpotP99Ms": {
+      "c1": 9.83,
+      "c4": 20.40,
+      "c16": 41.91,
+      "c32": 55.87
+    },
+    "localCodeDecodeTokPerSec": {
+      "c1": 119.906,
+      "c4": 239.933,
+      "c16": 483.800,
+      "c32": 721.173
+    },
+    "localProseDecodeTokPerSec": {
+      "c1": 64.288,
+      "c4": 143.216,
+      "c16": 288.174,
+      "c32": 416.388
+    },
+    "mtpAcceptedPerDraftRound": 2.3688,
+    "mixed20": {
+      "passed": 20,
+      "total": 20,
+      "seconds": 40.76,
+      "protocol": "eval_v2 auto-tool"
+    },
+    "deltaVsV230": {
+      "prefill8K": "+14.55%",
+      "prefill32K": "+11.71%",
+      "prefill128K": "+9.43%",
+      "project8kC1": "+4.07%",
+      "project8kC4": "+3.32%",
+      "project8kC16": "+7.24%",
+      "project8kC32": "+5.58%",
+      "localCodeC1": "+6.72%",
+      "localCodeC4": "+2.14%",
+      "localCodeC16": "+4.12%"
+    },
+    "deltaVsV241Baseline": {
+      "prefill8K": "+14.15%",
+      "prefill32K": "+8.87%",
+      "prefill128K": "+3.79%",
+      "hotTtft32K": "-38.54%",
+      "hotTtft128K": "-42.88%",
+      "project8kC16": "+8.26%",
+      "localCodeC4": "+7.27%",
+      "localProseC32": "+10.85%",
+      "mixed20Seconds": "-5.81%"
+    },
+    "flashinferPr547Clearance": {
+      "codeC4TokPerSec": 239.933,
+      "project8kC16TokPerSec": 409.745,
+      "verdict": "CLEARED from quarantine (all-time high Code C4; zero regression vs v2.4/v2.4.1/v2.5)"
+    },
+    "moonmathC1ThreeWorkloadGeomeanTokPerSec": {
+      "geomean": 78.474,
+      "zh": 63.79,
+      "localProse": 65.16,
+      "localCode": 116.28,
+      "vsV25": "+3.48%",
+      "vsV241": "+2.33%"
+    },
+    "sparkDashOfficialFreshIsolatedCache": {
+      "coreId": "gb10-tp4-202612191150",
+      "gpuKvTokens": 3000064,
+      "cacheRegimeNote": "fresh isolated prefix cache (C2-C32 ~50% hit rate, C/2 cold streams per level)",
+      "prefillTokPerSec": { "16K": 13782.83, "32K": 14262.81, "64K": 14887.35, "128K": 14916.17, "256K": 14887.00 },
+      "prefillTtftMs": { "16K": 1202.19, "32K": 2315.98, "64K": 4421.50, "128K": 8810.68, "256K": 17655.20 },
+      "decodeStructuredAggTokPerSec": { "C1": 173.63, "C2": 260.62, "C4": 379.21, "C8": 506.14, "C16": 764.00, "C32": 1220.11 },
+      "decodeStructuredMeanTokPerSec": { "C1": 173.63, "C2": 132.68, "C4": 102.00, "C8": 68.22, "C16": 52.64, "C32": 42.70 },
+      "decodeStructuredMeanTtftMs": { "C1": 9.39, "C2": 170.40, "C4": 156.95, "C8": 294.12, "C16": 501.19, "C32": 800.18 },
+      "decodeCodeAggTokPerSec": { "C1": 155.09, "C2": 216.26, "C4": 275.47, "C8": 348.96, "C16": 470.46, "C32": 635.72 },
+      "decodeCodeMeanTokPerSec": { "C1": 155.09, "C2": 109.25, "C4": 71.81, "C8": 48.78, "C16": 34.55, "C32": 24.50 },
+      "decodeCodeMeanTtftMs": { "C1": 148.70, "C2": 140.74, "C4": 208.55, "C8": 325.89, "C16": 693.83, "C32": 1118.76 },
+      "decodeProseAggTokPerSec": { "C1": 87.44, "C2": 130.73, "C4": 178.15, "C8": 245.39, "C16": 356.77, "C32": 487.96 },
+      "decodeProseMeanTokPerSec": { "C1": 87.44, "C2": 67.36, "C4": 46.56, "C8": 32.28, "C16": 24.09, "C32": 16.44 },
+      "decodeProseMeanTtftMs": { "C1": 9.28, "C2": 188.58, "C4": 114.13, "C8": 251.08, "C16": 451.12, "C32": 836.41 }
+    },
+    "sparkDashMoonmathWarmProdReference": {
+      "coreId": "gb10-tp4-202612192043",
+      "gpuKvTokens": 3589888,
+      "measuredWindow": "2026-12-20T05:44:03+08:00 -> 2026-12-20T05:58:56+08:00",
+      "benchIdPrefixes": { "prefill": "606198c5", "structured": "3ba2b07c", "code": "883dc29f", "prose": "bd2c3967" },
+      "cacheRegimeNote": "post-reboot warm production prefix cache (Code C1-C32 & Structured C1-C8/C32 100% warm; Structured C16 13/16 warm; Prose C1-C16 100% warm, C32 17/32 warm); strictly separate from Official fresh-isolated-cache audit",
+      "prefillTokPerSec": { "16K": 13827.33, "32K": 14409.27, "64K": 13373.49, "128K": 15022.87, "256K": 15055.80 },
+      "prefillTtftMs": { "16K": 1196.46, "32K": 2289.14, "64K": 4923.28, "128K": 8758.59, "256K": 17460.22 },
+      "decodeStructuredAggTokPerSec": { "C1": 174.00, "C2": 261.35, "C4": 412.67, "C8": 647.83, "C16": 953.92, "C32": 1483.80 },
+      "decodeStructuredMeanTokPerSec": { "C1": 174.00, "C2": 131.37, "C4": 108.40, "C8": 84.80, "C16": 66.07, "C32": 50.99 },
+      "decodeStructuredMeanTtftMs": { "C1": 7.22, "C2": 16.10, "C4": 69.27, "C8": 139.31, "C16": 288.25, "C32": 381.44 },
+      "decodeCodeAggTokPerSec": { "C1": 163.75, "C2": 213.45, "C4": 287.49, "C8": 398.72, "C16": 522.37, "C32": 793.53 },
+      "decodeCodeMeanTokPerSec": { "C1": 163.75, "C2": 110.53, "C4": 76.41, "C8": 54.86, "C16": 38.47, "C32": 28.20 },
+      "decodeCodeMeanTtftMs": { "C1": 23.31, "C2": 54.66, "C4": 62.55, "C8": 90.30, "C16": 153.63, "C32": 114.53 },
+      "decodeProseAggTokPerSec": { "C1": 84.13, "C2": 130.01, "C4": 191.32, "C8": 265.66, "C16": 385.54, "C32": 500.51 },
+      "decodeProseMeanTokPerSec": { "C1": 84.13, "C2": 65.81, "C4": 48.01, "C8": 34.65, "C16": 25.28, "C32": 17.13 },
+      "decodeProseMeanTtftMs": { "C1": 7.79, "C2": 33.65, "C4": 19.32, "C8": 86.18, "C16": 101.18, "C32": 1008.54 }
+    }
+  },
+  "environment": {
+    "platform": "4x NVIDIA DGX Spark (GB10 / SM121, 128 GiB UMA/node)",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC closed ring (MTU 9000, RoCEv2 GID index 3, 16 service RTS QPs)",
+    "kernel": "7.0.0-1019-nvidia-64k",
+    "driver": "580.178.04",
+    "cx7Firmware": "28.50.1002",
+    "bios": "0ACUM028",
+    "gpuClockCapMHz": "300-2500",
+    "umaTuning": "two-stage idle drop_caches=3 + compact_memory=1 + /etc/sysctl.d/99-gb10-uma.conf (vm.min_free_kbytes=262144)",
+    "orderlyRebootApplied": "3 -> 2 -> 1 -> 0 (cleared 365 MiB SUnreclaim on rank0: 845 -> 480.5 MiB; idle MemAvailable 119.73-120.07 GiB)",
+    "memAvailableGiBOnlineOfficial": [9.38, 10.33, 10.22, 10.18],
+    "memAvailableGiBOnlineMoonmath": [9.72, 10.49, 10.38, 10.31],
+    "hardwareHealthDelta": "Xid=0, oom_kill=0, swap=0, ringTimeouts=0, hardLinkDelta=false (0 CRC/PCS/link_down)"
+  },
+  "promotion": {
+    "promotedAt": "2026-12-20T05:39:05+08:00",
+    "authorizedBy": "cluster-owner",
+    "tag": "v2.6.0",
+    "publicVerify": "Round-trip single-port :8100 switch verified (Official 1150/1152 gpuKv=3,801,088 L0 PASS 0 <-> MoonMath 2043/2045 gpuKv=3,589,888 L0 PASS 0, 6/6 uncensored PASS, C1 geomean 78.474 tok/s); serviceQPs=16/0, foreignFDs=0/0/0/0, hostKvPages=0"
+  }
+}

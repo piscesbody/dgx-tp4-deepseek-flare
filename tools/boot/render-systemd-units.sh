@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# render-systemd-units.sh — 为四节点生成并安装 Hyperflare v2.0.0 systemd user units。
+# render-systemd-units.sh — 为四节点生成并安装 Hyperflare v2.6.0 单端口双权重 systemd user units。
+# 适配：
+#   - 上游 #1147：--embedding-table-storage disk --embedding-table-cache-size 25GiB --embedding-table-resident-scales --embedding-table-workers 8
+#   - 上游 #1178：移除已退役的 --mtp-adaptive-verification-alpha（内部默认 1.0）
+#   - 双权重隔离：Official 与 MoonMath 共享 :8100 与 deepseek-v4.1-flash，各自独占 prefix-cache-{official,moonmath}
+#   - 支持 --prestaged（逐秩加载已预分发并验签的本地入口）
+#
 # 用法：
-#   bash tools/boot/render-systemd-units.sh --install    # 渲染并安装到四节点 ~/.config/systemd/user/
-#   bash tools/boot/render-systemd-units.sh --dry-run 0  # 仅在标准输出打印 rank 0 的 unit 内容
+#   bash tools/boot/render-systemd-units.sh --install [--weight official|moonmath] [--prestaged]
+#   bash tools/boot/render-systemd-units.sh --dry-run [rank] [--weight official|moonmath] [--prestaged]
 set -euo pipefail
 
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)"
@@ -10,12 +16,54 @@ source "$LIB/site.sh"
 # shellcheck source=../../config/recipe.env
 source "$TP4F_REPO_ROOT/config/recipe.env"
 
-MODE="${1:---install}"
-DRY_RANK="${2:-0}"
+MODE="--install"
+DRY_RANK="0"
+WEIGHT="$TP4F_ACTIVE_WEIGHT"
+PRESTAGED=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --install) MODE="--install"; shift ;;
+    --dry-run)
+      MODE="--dry-run"
+      shift
+      if [[ $# -gt 0 && "$1" =~ ^[0-3]$ ]]; then
+        DRY_RANK="$1"; shift
+      fi
+      ;;
+    --weight) WEIGHT="${2:?--weight requires official|moonmath}"; shift 2 ;;
+    --prestaged) PRESTAGED=1; shift ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+case " $TP4F_ENABLED_WEIGHTS " in
+  *" $WEIGHT "*) ;;
+  *)
+    echo "RENDER-REFUSED: 权重 '$WEIGHT' 未在当前 DEPLOY_MODE=$TP4F_DEPLOY_MODE 中启用（允许：$TP4F_ENABLED_WEIGHTS）" >&2
+    exit 2
+    ;;
+esac
 
 V2="$TP4F_V2_ROOT"
-CORE_NAME="${TP4F_CORE_NAME:-$PACKAGE_NAME}"
-CORE_ENTRY="$V2/cores/models/$CORE_MODEL_SLUG/$CORE_NAME/model.safetensors"
+case "$WEIGHT" in
+  official)
+    SLUG="$CORE_MODEL_SLUG"
+    CORE_NAME="${TP4F_OFFICIAL_CORE_NAME:-${TP4F_CORE_NAME:-$PACKAGE_NAME}}"
+    PREFIX_DIR="$TP4F_PREFIX_CACHE_OFFICIAL"
+    ;;
+  moonmath)
+    SLUG="$MOONMATH_MODEL_SLUG"
+    CORE_NAME="${TP4F_MOONMATH_CORE_NAME:-${TP4F_CORE_NAME:-$MOONMATH_PACKAGE_NAME}}"
+    PREFIX_DIR="$TP4F_PREFIX_CACHE_MOONMATH"
+    ;;
+  *)
+    echo "RENDER-REFUSED: 不支持的权重 '$WEIGHT'（仅支持 official|moonmath）" >&2
+    exit 2
+    ;;
+esac
+
+CORE_ENTRY="$V2/cores/models/$SLUG/$CORE_NAME/model.safetensors"
 FLARE_BIN="$V2/bin/flare"
 MEMGUARD_DST="$V2/scripts/prod_memguard.sh"
 
@@ -25,17 +73,21 @@ render_service() {
   local extra_rank0=""
   local extra_trust=""
 
+  if [[ "$PRESTAGED" -eq 1 ]]; then
+    extra_entry=" ${CORE_ENTRY} --prestaged"
+  elif [[ "$rank" -eq 0 ]]; then
+    extra_entry=" ${CORE_ENTRY}"
+  fi
   if [[ "$rank" -eq 0 ]]; then
-    extra_entry=" $CORE_ENTRY"
-    extra_rank0=" --transfer-streams $TRANSFER_STREAMS --host 0.0.0.0 --port $TP4F_API_PORT --served-model-name $MODEL_NAME --no-advertise"
+    extra_rank0=" --transfer-streams ${TRANSFER_STREAMS} --host 0.0.0.0 --port ${TP4F_API_PORT} --served-model-name ${MODEL_NAME} --no-advertise"
   fi
   if [[ -n "$TP4F_PUBLISHER_FINGERPRINT" ]]; then
-    extra_trust=" --publisher-keys $V2/config/development-publisher.json --trust-store $V2/config/trust.toml --dangerously-accept-publisher local-development --dangerously-approve-key $TP4F_PUBLISHER_FINGERPRINT"
+    extra_trust=" --publisher-keys ${V2}/config/development-publisher.json --trust-store ${V2}/config/trust.toml --dangerously-accept-publisher local-development --dangerously-approve-key ${TP4F_PUBLISHER_FINGERPRINT}"
   fi
 
   cat <<EOF
 [Unit]
-Description=Hyperflare TP4 DeepSeek-V4.1-Flash-1017 (rank ${rank})
+Description=Hyperflare v2.6 TP4 DeepSeek-V4.1-Flash-1214 [${WEIGHT}:${CORE_NAME}] (rank ${rank})
 After=network-online.target
 Wants=network-online.target
 
@@ -46,15 +98,9 @@ TimeoutStopSec=120
 MemorySwapMax=0
 LimitCORE=0
 Environment=B12X_ROCE_GID_INDEX=${TP4F_ROCE_GID_INDEX}
-Environment=FLARE_ENGRAM_IO_DEPTH=${FLARE_ENGRAM_IO_DEPTH}
-Environment=FLARE_ENGRAM_IO_WAIT_MIN=${FLARE_ENGRAM_IO_WAIT_MIN}
-Environment=FLARE_ENGRAM_IO_COOP=${FLARE_ENGRAM_IO_COOP}
-Environment=FLARE_ENGRAM_PRIORITY_GATE=${FLARE_ENGRAM_PRIORITY_GATE}
-Environment=FLARE_ENGRAM_WARM_BATCH=${FLARE_ENGRAM_WARM_BATCH}
-Environment=FLARE_ENGRAM_WARM_LANES=${FLARE_ENGRAM_WARM_LANES}
 StandardOutput=append:${V2}/logs/hyperflare-tp4-rank${rank}.log
 StandardError=inherit
-ExecStart=${FLARE_BIN} --config ${V2}/config/config.toml run${extra_entry} --rank ${rank} --rendezvous ${TP4F_RENDEZVOUS_ADDR}:${TP4F_RENDEZVOUS_PORT} --roce-ring --roce-proxy --gpus 0 --core-cache ${V2}/cores --memory-limit=${TP4F_MEMORY_LIMIT} --max-concurrency 32 --mtp-draft-tokens ${MTP_DRAFT_TOKENS} --mtp-adaptive-verification --mtp-adaptive-verification-alpha ${MTP_ADAPTIVE_ALPHA} --embedding-table-storage disk --embedding-table-workers ${ENGRAM_WORKERS} --embedding-table-resident-scales --embedding-table-cache-size ${TP4F_ENGRAM_CACHE_SIZE}${extra_trust} --prefix-cache-disk ${TP4F_PREFIX_CACHE_DIR} --prefix-cache-disk-limit ${TP4F_PREFIX_CACHE_LIMIT} --prefix-cache-memory ${PREFIX_CACHE_MEMORY} --lossless-kv-compression off --prefix-cache-drain-on-shutdown=${TP4F_PREFIX_CACHE_DRAIN}${extra_rank0}
+ExecStart=${FLARE_BIN} --config ${V2}/config/config.toml run${extra_entry} --rank ${rank} --rendezvous ${TP4F_RENDEZVOUS_ADDR}:${TP4F_RENDEZVOUS_PORT} --roce-ring --roce-proxy --gpus 0 --core-cache ${V2}/cores --memory-limit=${TP4F_MEMORY_LIMIT} --max-concurrency 32 --mtp-draft-tokens ${MTP_DRAFT_TOKENS} --mtp-adaptive-verification --embedding-table-storage ${ENGRAM_STORAGE:-disk} --embedding-table-workers ${ENGRAM_WORKERS} --embedding-table-resident-scales --embedding-table-cache-size ${TP4F_ENGRAM_CACHE_SIZE}${extra_trust} --prefix-cache-disk ${PREFIX_DIR} --prefix-cache-disk-limit ${TP4F_PREFIX_CACHE_LIMIT} --prefix-cache-memory ${PREFIX_CACHE_MEMORY} --lossless-kv-compression off --prefix-cache-drain-on-shutdown=${TP4F_PREFIX_CACHE_DRAIN}${extra_rank0}
 EOF
 }
 
@@ -79,7 +125,7 @@ EOF
 }
 
 if [[ "$MODE" == "--dry-run" ]]; then
-  echo "===== hyperflare-tp4.service (rank $DRY_RANK) ====="
+  echo "===== hyperflare-tp4.service (weight=$WEIGHT, rank $DRY_RANK) ====="
   render_service "$DRY_RANK"
   echo "===== hyperflare-tp4-memguard.service (rank $DRY_RANK) ====="
   render_guard "$DRY_RANK"
@@ -94,12 +140,12 @@ fi
 
 for rank in 0 1 2 3; do
   host="${NODE_ARR[$rank]}"
-  echo "== 安装 systemd user units 到 rank $rank ($host) =="
-  ssh "$host" "umask 077 && mkdir -p -m 700 '$V2/logs' '$V2/scripts' '$TP4F_PREFIX_CACHE_DIR' ~/.config/systemd/user"
+  echo "== 安装 systemd user units 到 rank $rank ($host) [weight=$WEIGHT] =="
+  ssh "$host" "umask 077 && mkdir -p -m 700 '$V2/logs' '$V2/scripts' '$PREFIX_DIR' ~/.config/systemd/user"
   ssh "$host" "cat > '$MEMGUARD_DST' && chmod 700 '$MEMGUARD_DST'" < "$TP4F_REPO_ROOT/tools/boot/prod_memguard.sh"
   render_service "$rank" | ssh "$host" "cat > ~/.config/systemd/user/hyperflare-tp4.service && chmod 644 ~/.config/systemd/user/hyperflare-tp4.service"
   render_guard "$rank"   | ssh "$host" "cat > ~/.config/systemd/user/hyperflare-tp4-memguard.service && chmod 644 ~/.config/systemd/user/hyperflare-tp4-memguard.service"
   ssh "$host" "systemctl --user daemon-reload && systemctl --user reset-failed hyperflare-tp4.service hyperflare-tp4-memguard.service 2>/dev/null || true"
 done
 
-echo "systemd user units 安装完成（四机 Restart=no + MemGuard soft=4GiB / hard=2.5GiB）"
+echo "systemd user units 安装完成（v2.6.0 weight=${WEIGHT} Restart=no + MemGuard soft=4GiB / hard=2.5GiB）"

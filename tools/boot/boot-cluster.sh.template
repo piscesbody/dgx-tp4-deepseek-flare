@@ -1,29 +1,67 @@
 #!/usr/bin/env bash
-# boot-cluster.sh.template — Hyperflare v2.0.0 四节点 systemd 启停控制模板（护栏内建）。
+# boot-cluster.sh.template — Hyperflare v2.6.0 四节点单端口双权重 systemd 启停控制模板（护栏内建）。
 #
 # 用法：在 node1（或带 SSH 跳板的控制机）执行：
-#   bash tools/boot/boot-cluster.sh.template start    # 预检护栏 → 安装/同步 units → 拉起 4 秩 + MemGuard
-#   bash tools/boot/boot-cluster.sh.template stop     # 整组优雅停止（触发 90s 前缀缓存刷盘）
-#   bash tools/boot/boot-cluster.sh.template status   # 查看 4 节点服务态 / MemAvailable / GPU PID
+#   bash tools/boot/boot-cluster.sh.template prestage [--weight official|moonmath]   # --stage-only --tensor-parallel 4 预分发
+#   bash tools/boot/boot-cluster.sh.template start    [--weight official|moonmath] [--prestaged]
+#   bash tools/boot/boot-cluster.sh.template switch   [--weight official|moonmath] [--prestaged]
+#   bash tools/boot/boot-cluster.sh.template stop                                    # 主秩 rank0 先排空，再停 peers
+#   bash tools/boot/boot-cluster.sh.template status                                  # 查看 4 节点服务态 / MemAvailable / GPU PID
 #
 # 内建护栏（缺一拒绝执行）：
 #   G1 二进制与核心存在性 + 本集群自建 SHA256 断言（deploy/state.json）
-#   G2 四机 MemAvailable >= 30 GiB 等待门 + 零残留 GPU 进程断言
+#   G2 四机 MemAvailable >= 30 GiB 等待门 + 零残留 GPU 进程断言 + 启动前四机 UMA 整理
 #   G3 systemd loginctl Linger=yes 校验（保障用户会话退出后持久保活）
 #   G4 prefix-cache-disk 前提检查：io_uring_disabled == 0 且落盘目录在本地 NVMe
 set -euo pipefail
 
 ACTION="${1:-start}"
+if [[ $# -gt 0 ]]; then shift; fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/lib/site.sh"
 # shellcheck source=../../config/recipe.env
 source "$ROOT/config/recipe.env"
 
+WEIGHT="$TP4F_ACTIVE_WEIGHT"
+PRESTAGED=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --weight) WEIGHT="${2:?--weight requires official|moonmath}"; shift 2 ;;
+    --prestaged) PRESTAGED=1; shift ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+case " $TP4F_ENABLED_WEIGHTS " in
+  *" $WEIGHT "*) ;;
+  *)
+    echo "BOOT-REFUSED: 权重 '$WEIGHT' 未在当前 DEPLOY_MODE=$TP4F_DEPLOY_MODE 中启用（允许：$TP4F_ENABLED_WEIGHTS）" >&2
+    exit 2
+    ;;
+esac
+
 V2="$TP4F_V2_ROOT"
-CORE_NAME="${TP4F_CORE_NAME:-$PACKAGE_NAME}"
+case "$WEIGHT" in
+  official)
+    SLUG="$CORE_MODEL_SLUG"
+    CORE_NAME="${TP4F_OFFICIAL_CORE_NAME:-${TP4F_CORE_NAME:-$PACKAGE_NAME}}"
+    PREFIX_DIR="$TP4F_PREFIX_CACHE_OFFICIAL"
+    ;;
+  moonmath)
+    SLUG="$MOONMATH_MODEL_SLUG"
+    CORE_NAME="${TP4F_MOONMATH_CORE_NAME:-${TP4F_CORE_NAME:-$MOONMATH_PACKAGE_NAME}}"
+    PREFIX_DIR="$TP4F_PREFIX_CACHE_MOONMATH"
+    ;;
+  *)
+    echo "BOOT-REFUSED: 不支持的权重 '$WEIGHT'（仅支持 official|moonmath）" >&2
+    exit 2
+    ;;
+esac
+
 BIN="$V2/bin/flare"
-CORE_ENTRY="$V2/cores/models/$CORE_MODEL_SLUG/$CORE_NAME/model.safetensors"
+CORE_ENTRY="$V2/cores/models/$SLUG/$CORE_NAME/model.safetensors"
 STATE="$ROOT/deploy/state.json"
 
 SVC="hyperflare-tp4.service"
@@ -41,16 +79,33 @@ do_status() {
     ssh "$h" "
       svc=\$(systemctl --user is-active $SVC 2>/dev/null || true)
       grd=\$(systemctl --user is-active $GRD 2>/dev/null || true)
+      desc=\$(systemctl --user show $SVC -p Description --value 2>/dev/null || true)
       mem=\$(awk '/^MemAvailable:/{printf \"%.2fGiB\", \$2/1048576}' /proc/meminfo)
       gpu=\$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | paste -sd, - || echo '-')
-      printf 'rank %d (%s): svc=%s guard=%s mem=%s gpu=%s\n' '$rank' '$h' \"\$svc\" \"\$grd\" \"\$mem\" \"\${gpu:-none}\"
+      printf 'rank %d (%s): svc=%s guard=%s mem=%s gpu=%s [%s]\n' '$rank' '$h' \"\$svc\" \"\$grd\" \"\$mem\" \"\${gpu:-none}\" \"\$desc\"
+    "
+  done
+}
+
+do_defrag() {
+  echo "== 四机空闲态执行 UMA drop_caches + compact_memory =="
+  for rank in 0 1 2 3; do
+    h="${NODE_ARR[$rank]}"
+    ssh "$h" "
+      sync
+      if sudo -n true 2>/dev/null; then
+        echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
+        echo 1 | sudo -n tee /proc/sys/vm/compact_memory >/dev/null
+      fi
+      awk '/^(MemFree|MemAvailable):/ {printf \"%s=%.2fGiB \", \$1, \$2/1048576}' /proc/meminfo; echo
     "
   done
 }
 
 do_stop() {
-  echo "== 整组优雅停止 Hyperflare TP4（允许 90s 前缀缓存 drain）=="
-  for rank in 0 1 2 3; do
+  echo "== 整组优雅停止 Hyperflare TP4（永远主秩 rank 0 先排空 90s，再停 peers）=="
+  ssh "${NODE_ARR[0]}" "systemctl --user stop $GRD $SVC 2>/dev/null || true; systemctl --user reset-failed $GRD $SVC 2>/dev/null || true"
+  for rank in 1 2 3; do
     h="${NODE_ARR[$rank]}"
     ssh "$h" "systemctl --user stop $GRD $SVC 2>/dev/null || true; systemctl --user reset-failed $GRD $SVC 2>/dev/null || true" &
   done
@@ -59,7 +114,7 @@ do_stop() {
   do_status
 }
 
-do_start() {
+check_guards() {
   # ---- G1 存在性 + 本集群自建 SHA256 断言 ----
   for f in "$BIN" "$CORE_ENTRY"; do
     [[ -f "$f" ]] || { echo "BOOT-REFUSED: 缺文件 $f（先运行 build-hyperflare-runtime.sh 与 export-rank0.sh）" >&2; exit 2; }
@@ -107,11 +162,51 @@ do_start() {
       fi
     "
   done
+}
 
-  # 渲染并安装四机 systemd user units
-  bash "$HERE/render-systemd-units.sh" --install
+do_prestage() {
+  check_guards
+  do_defrag
+  echo "== 预分发 weight=$WEIGHT ($CORE_NAME) 到四节点（--stage-only --tensor-parallel 4）=="
+  local extra_trust=""
+  if [[ -n "$TP4F_PUBLISHER_FINGERPRINT" ]]; then
+    extra_trust=" --publisher-keys $V2/config/development-publisher.json --trust-store $V2/config/trust.toml --dangerously-accept-publisher local-development --dangerously-approve-key $TP4F_PUBLISHER_FINGERPRINT"
+  fi
+  for rank in 0 1 2 3; do
+    h="${NODE_ARR[$rank]}"
+    local entry_arg=""
+    local r0_arg=""
+    if [[ "$rank" -eq 0 ]]; then
+      entry_arg=" $CORE_ENTRY"
+      r0_arg=" --transfer-streams $TRANSFER_STREAMS --host 127.0.0.1 --port $TP4F_API_PORT --served-model-name $MODEL_NAME --no-advertise"
+    fi
+    (
+      [[ "$rank" -gt 0 ]] && sleep 2
+      ssh "$h" "systemd-run --user --quiet --wait --unit=hf-prestage-${WEIGHT}-r${rank} \
+        -p Restart=no -p MemoryMax=18G -p MemorySwapMax=0 -p RuntimeMaxSec=240 -p LimitCORE=0 \
+        $BIN --config $V2/config/config.toml run${entry_arg} --rank $rank --rendezvous ${TP4F_RENDEZVOUS_ADDR}:${TP4F_RENDEZVOUS_PORT} \
+        --roce-ring --roce-proxy --gpus 0 --core-cache $V2/cores --memory-limit=${TP4F_MEMORY_LIMIT} \
+        --max-concurrency 32 --mtp-draft-tokens ${MTP_DRAFT_TOKENS} --mtp-adaptive-verification \
+        --embedding-table-storage ${ENGRAM_STORAGE:-disk} --embedding-table-workers ${ENGRAM_WORKERS} \
+        --embedding-table-resident-scales --embedding-table-cache-size ${TP4F_ENGRAM_CACHE_SIZE}${extra_trust} \
+        --prefix-cache-disk ${PREFIX_DIR} --prefix-cache-disk-limit ${TP4F_PREFIX_CACHE_LIMIT} \
+        --prefix-cache-memory ${PREFIX_CACHE_MEMORY} --lossless-kv-compression off \
+        --prefix-cache-drain-on-shutdown=${TP4F_PREFIX_CACHE_DRAIN}${r0_arg} --stage-only --tensor-parallel 4"
+    ) &
+  done
+  wait
+  do_defrag
+  echo "预分发完成；请对四秩运行 flare inspect --rank <0..3> 验签后再使用 --prestaged 启动。"
+}
 
-  echo "== 拉起 rank 0 (${NODE_ARR[0]}) =="
+do_start() {
+  check_guards
+  local render_flags=(--install --weight "$WEIGHT")
+  [[ "$PRESTAGED" -eq 1 ]] && render_flags+=(--prestaged)
+  bash "$HERE/render-systemd-units.sh" "${render_flags[@]}"
+  do_defrag
+
+  echo "== 拉起 rank 0 (${NODE_ARR[0]}) [weight=$WEIGHT] =="
   ssh "${NODE_ARR[0]}" "systemctl --user start $SVC $GRD"
   sleep 2
   echo "== 并行拉起 peer ranks 1..3 =="
@@ -119,12 +214,25 @@ do_start() {
     ssh "${NODE_ARR[$rank]}" "systemctl --user start $SVC $GRD" &
   done
   wait
-  echo "四机 Hyperflare TP4 + MemGuard 已拉起；请运行 bash tools/boot/wait_health.sh $TP4F_API_URL 等待就绪。"
+  echo "四机 Hyperflare v2.6 TP4 ($WEIGHT) + MemGuard 已拉起；请运行 bash tools/boot/wait_health.sh $TP4F_API_URL 等待就绪。"
+}
+
+do_switch() {
+  if [[ "$TP4F_DEPLOY_MODE" != "both" ]]; then
+    echo "SWITCH-REFUSED: 当前 DEPLOY_MODE=$TP4F_DEPLOY_MODE 仅启用单权重（$TP4F_ENABLED_WEIGHTS）；双权重切换请先设 DEPLOY_MODE=both。" >&2
+    exit 2
+  fi
+  do_stop
+  do_defrag
+  sleep 10
+  do_start
 }
 
 case "$ACTION" in
-  start)  do_start ;;
-  stop)   do_stop ;;
-  status) do_status ;;
-  *) echo "用法: $0 {start|stop|status}" >&2; exit 2 ;;
+  start)    do_start ;;
+  stop)     do_stop ;;
+  status)   do_status ;;
+  prestage) do_prestage ;;
+  switch)   do_switch ;;
+  *) echo "用法: $0 {start|stop|status|prestage|switch} [--weight official|moonmath] [--prestaged]" >&2; exit 2 ;;
 esac

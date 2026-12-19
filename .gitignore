@@ -42,3 +42,6 @@ _staging/
 config/banned-strings.local.txt
 
 deploy/
+scratch/
+tools/eval_v2/out/
+tools/sparkdash/out/

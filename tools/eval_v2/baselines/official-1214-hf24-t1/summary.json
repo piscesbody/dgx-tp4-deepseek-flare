@@ -1,0 +1,45 @@
+{
+  "finished": "2026-12-16T18:49:42.396052+08:00",
+  "rounds": [
+    {
+      "round": 1,
+      "qeval": 70,
+      "math": 14,
+      "code": 24,
+      "qLength": 0,
+      "gsm8k": 485,
+      "gLength": 1,
+      "gCap": 1,
+      "requests": 575
+    },
+    {
+      "round": 2,
+      "qeval": 70,
+      "math": 14,
+      "code": 23,
+      "qLength": 0,
+      "gsm8k": 488,
+      "gLength": 0,
+      "gCap": 0,
+      "requests": 575
+    }
+  ],
+  "stats": {
+    "qeval": {
+      "mean": 70,
+      "sampleVariance": 0,
+      "sampleSD": 0.0
+    },
+    "gsm8k": {
+      "mean": 486.5,
+      "sampleVariance": 4.5,
+      "sampleSD": 2.1213203435596424
+    }
+  },
+  "requests": 1150,
+  "httpErrors": 0,
+  "reasoningRows": 0,
+  "fingerprints": [
+    "73542ed2c8053d571c85d712aa4ac397"
+  ]
+}

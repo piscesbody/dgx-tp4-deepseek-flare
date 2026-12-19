@@ -1,0 +1,42 @@
+{
+  "frozen_at": "2026-12-06T23:28:12.804040+08:00",
+  "model_id": "deepseek-v4.1-flash",
+  "project_prompt_tokens": 8192,
+  "sizes": [
+    2048,
+    8192,
+    32768,
+    65536,
+    131072
+  ],
+  "project_prefill_toks": {
+    "8192": 9713,
+    "32768": 11341,
+    "131072": 11663
+  },
+  "project_decode_toks": {
+    "1": 74.5,
+    "4": 169.1,
+    "16": 342.6,
+    "32": 500.8
+  },
+  "decode_repeats": 3,
+  "prefill_repeats": 3,
+  "seed_base": 1234,
+  "temperature": 1.0,
+  "top_p": 1.0,
+  "top_k": -1,
+  "quality_seeds": [
+    42,
+    43,
+    44
+  ],
+  "quality_max_tokens": 16384,
+  "sha256": {
+    "local-code.txt": "4265c9e0fe1199e418e2ce9166bb3fca0b6c9aa15a8b90b773597d0854482af5",
+    "local-prose.txt": "d1dc927bd6f1f67b781df3657315e9d519df26973dc8bdb75bb2635e5a782688",
+    "project-8k.txt": "96ba2d0f52b6e6c3fe91554637b2ad692ab6a795307e3c3a6e99dfe90878fb36",
+    "runners-decode.py": "2cadf860f4e52f142aaaa91711e3ff8aa4e5f68bd14f200f270a145d99ea1cd3",
+    "upstream-decode.py": "902bddb067e2b60c12d834dffa2d5c741f7a2148219babdb5b0e6a4f1ac316e3"
+  }
+}

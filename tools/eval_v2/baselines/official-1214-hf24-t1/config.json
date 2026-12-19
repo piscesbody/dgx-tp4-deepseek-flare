@@ -1,0 +1,32 @@
+{
+  "at": "2026-12-16T18:48:02.519331+08:00",
+  "until": "2026-12-16T21:30:00+08:00",
+  "model": "deepseek-flash",
+  "method": "POST",
+  "url": "https://api.deepseek.com/chat/completions",
+  "stream": false,
+  "rounds": 2,
+  "thinking": {
+    "type": "disabled"
+  },
+  "temperature": 1.0,
+  "top_p": 1.0,
+  "qeval": {
+    "concurrency": 8,
+    "mathLimit": 1024,
+    "n": 75
+  },
+  "gsm8k": {
+    "concurrency": 16,
+    "max_tokens": 1024,
+    "shots": 8,
+    "n": 500
+  },
+  "pins": {
+    "qeval": "54719522d26996198c870264dfe5a93e2dd23f33436626c2477f1ac71206ffd2",
+    "gsm8k": "d8686a0bad7bfd554496d4c840e686fcbeef3a91e135f95d7730309946062333",
+    "data": "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14",
+    "sandbox": "a3f0c20f315cec4a3ef54d2b4c910d5ca783e07d50db7fe80a1328cf29159e77"
+  },
+  "collectorSHA256": "9f691a0b06ed2a606f744d011e29f07e81fda938a7a963f9e7924ce9bd9c1dfd"
+}

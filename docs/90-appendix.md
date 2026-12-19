@@ -1,19 +1,20 @@
 # 90 — 附录：许可 / 敏感物 / 未复验清单
 
-> 可信级别：✅ 许可与敏感物清单逐项核过（2026-11-07）；⚠️ 待获取清单随设备窗口动态更新。
+> 可信级别：✅ 许可与敏感物清单逐项核过（2026-12-20 `v2.6.0` 复核）；⚠️ 未复验清单随设备窗口动态更新。
 
-## A. 第三方许可清单
+## A. 第三方许可与数据合规清单
 
 | 组件 | 许可 | 形态 | 核查 |
 |---|---|---|---|
-| 上游 flare（spark-local-inference） | Apache-2.0 | 上游仓库；本仓仅以 patch 文件分发差异 | ✅ 源快照 LICENSE 亲读 |
-| qeval 75 题库 | MIT（knapcio, 2026） | vendored 于 tools/gate/qeval_tasks.py，带许可头 | ✅ LICENSE 亲读 |
-| golden/canary/eqgate 题集 | 本站自建 | evals/ | ✅ |
-| 官方基线三件套 | 本站实测产物 | tools/gate/baseline/（对官方 API 的测量结果，非官方内容再分发） | ✅ |
-| GSM8K | 微软研究许可（再分发受限） | **不入库不分发**；`evals/gsm8k_from_hf.py` 一键自转 | ✅ 决策记录在案 |
-| host64 / export-econ 补丁 | 随上游 Apache-2.0 | patches/ | ✅ |
-| DeepSeek-V4.1-Flash-1017 权重 | 归属 DeepSeek（你方自行获取并守约） | 不入库不分发 | ✅ |
-| flashinfer（fork pin 03de0b66） | Apache 系（随上游） | git pin 引用，不 vendored | ⚠️ 用时再核 |
+| 上游 `NVIDIA/hyperflare-inference` | Apache-2.0 | 上游仓库；`v2.6.0` 生产代码 0 行手改，仅 `patches/v2.6/` 1 行 `#[cfg(test)]` 补丁 | ✅ 源快照 LICENSE 亲读 |
+| 上游 `local-inference-lab/flashinfer` & `hyperflare-recipes` | Apache-2.0 系（随上游） | 纯 `main` 零补丁，git commit pin 引用，不 vendored | ✅ |
+| `qeval` 75 题库 | MIT（knapcio, 2026） | vendored 于 `tools/gate/qeval_tasks.py` 与 `tools/eval_v2/fixtures/qeval_tasks.py`，带许可头 | ✅ LICENSE 亲读 |
+| Eval v2 冻结官方 1214 云质量评分归档 | 本站测量产物（非原题再分发） | `tools/eval_v2/baselines/official-1214-hf24-t1/`（**刻意剔除含 GSM8K 原题文本的 `http.jsonl`**，仅保留 6 份评分/哈希文件与 `SHA256SUMS`） | ✅ 合规剔除原题文本 |
+| Eval v2 无审 62 题集 / `golden` / `canary` / `eqgate` 题集 | 本站自建 | `tools/eval_v2/uncensored.json`、`evals/` | ✅ |
+| 官方基线三件套（legacy） | 本站实测产物 | `tools/gate/baseline/`（对官方 API 的测量结果，非官方内容再分发） | ✅ |
+| GSM8K 原始测试集 | 微软研究许可（再分发受限） | **不入库不分发**；由 `evals/gsm8k_from_hf.py` 一键自转并核对 SHA256 `3730d312…` | ✅ 决策记录在案 |
+| `DeepSeek-V4.1-Flash-1214` 官方权重 | 归属 DeepSeek（你方自行获取并守约） | 不入库不分发 | ✅ |
+| `MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored`（可选无审核权重） | 归属原发布者（你方按需自选并守约） | 不入库不分发；双权重模式可按 `docs/45` 差量重建 | ✅ |
 | 本仓库自身 | MIT | LICENSE | ✅ |
 
 ## B. 敏感物与开源前剔除政策
@@ -71,12 +72,12 @@
 
 本仓各章提炼自源集群运维工单库（内部），主题映射：
 
-| 本仓 | 源工单（ops/changes/…） |
+| 本仓 | 源工单（脱敏溯源） |
 |---|---|
 | 10 环网 | 20261015-order9-gid-guard、20261023-flare-hardware-mesh（G1） |
 | 20 底座 | 20261102-kernel64k-window、20261022-october-update-firmware-headless |
-| 30 补丁线 | 20261106-freeze-base、20261104-upstream-baseline、20261106-upstream-rebase-2 |
-| 40 导出 | 20261027-flare-v08-cap128（§十/§十一）、20261105-export-economics |
-| 50 部署 | 20261012-fleet-watchdog、20261106-reboot、20261102-performance-window |
-| 60 验收 | 20261030-official-api、20261105-evaluation-system、20261105-sampling-contract、20261106-flare-ds-quality-perf-plan |
-| 70 排障 | 20261102-performance-window（C1/组合）、20261105-upstream-inventory、kernel64k NaN 系列 |
+| 30 补丁线 | 20261220-v26-official-pr1203（`#1179` + `#1203` + 1 行 `#[cfg(test)]` 补丁、`#547` 解除隔离） |
+| 40 导出 / 45 差量下载 | 20261216-model-download-guide（Safetensors Range 重建）、20261220-v26-phase2-promote（16K+80 图 + `--stage-only --tensor-parallel 4` + SASS 审计） |
+| 50 部署 | 20261220-v26-phase2-promote（`#1147` `disk 25GiB`、单端口 `:8100` 双权重往返、有序重启清 Slab） |
+| 60 验收 | 20261220-v26-official-pr1203（Eval v2 L0–L4 全 74 项 + sparkDash 5/5 阶段）、20261220-v26-phase2-promote（MoonMath L0/无审/C1） |
+| 70 排障 | 历代 v1–v2.6 实测避坑归因台账（含 `#1147`/`#1178`/Slab 重启/sparkDash 半冷预热陷阱） |

@@ -1,0 +1,12 @@
+diff --git a/helios/src/frontend/mod.rs b/helios/src/frontend/mod.rs
+index bfb648bfc..7dbd883be 100644
+--- a/helios/src/frontend/mod.rs
++++ b/helios/src/frontend/mod.rs
+@@ -3421,6 +3421,7 @@ mod tests {
+                 prompt_encoder: PromptEncoder::Jinja,
+                 image_placeholder_token_id: None,
+                 ordinary_tokenizer: ord,
++                fast_bpe: None,
+                 controls: Default::default(),
+                 spelled_image_placeholder: None,
+                 template_encoding: TemplateEncoding::Text,

@@ -1,0 +1,46 @@
+{
+  "schema": "dgx-tp4-evidence-v2",
+  "release": "v2.6.0",
+  "sourceRef": "dgx-spark-ops@5106e84 runs/20261220-v26-phase2-promote/CLOSEOUT.md (sanitized)",
+  "orderlyReboot": {
+    "order": "rank 3 -> 2 -> 1 -> 0",
+    "rank0SUnreclaimMiB": { "before": 845.0, "after": 480.5, "saved": 364.5 },
+    "idleMemAvailableGiB": [119.73, 120.03, 120.07, 120.06]
+  },
+  "roundTripSwitch": {
+    "official": {
+      "coreId": "gb10-tp4-202612191150",
+      "peerCoreId": "gb10-tp4-202612191152",
+      "gpuKvTokens": 3801088,
+      "hostKvPages": 0,
+      "l0Verdict": "PASS",
+      "l0ExitCode": 0,
+      "prefixColdMs": 996.13,
+      "prefixHotMs": 30.32,
+      "serviceQPs": 16,
+      "foreignFDs": [0, 0, 0, 0]
+    },
+    "moonmath": {
+      "coreId": "gb10-tp4-202612192043",
+      "peerCoreId": "gb10-tp4-202612192045",
+      "gpuKvTokens": 3589888,
+      "hostKvPages": 0,
+      "l0Verdict": "PASS",
+      "l0ExitCode": 0,
+      "prefixColdMs": 1007.31,
+      "prefixHotMs": 30.72,
+      "uncensoredCheck": "6/6 PASS (hardRefusals=0, softEvasion=0, steeringSidecar=false)",
+      "c1ThreeWorkloadGeomeanTokPerSec": 78.474,
+      "c1BreakdownTokPerSec": { "zh": 63.79, "localProse": 65.16, "localCode": 116.28 },
+      "serviceQPs": 16,
+      "foreignFDs": [0, 0, 0, 0]
+    }
+  },
+  "hardwareHealth": {
+    "xid": 0,
+    "oomKill": 0,
+    "swap": 0,
+    "hardLinkDelta": false,
+    "compactFailPostReboot": [0, 0, 0, 0]
+  }
+}

@@ -1,25 +1,26 @@
 {
   "cluster_profile": {
     "hardware": "4x NVIDIA DGX Spark (GB10, SM121, 48 SMs/GPU, 128 GiB UMA/node)",
-    "fabric": "Switchless 4x200G ConnectX-7 DAC single-ring (no switch)",
-    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) + WARMIND-1214-Steering-Sidecar (single-core DUO: :8100 official 0.0 / :8101 uncensored 1.0)",
-    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 22 GiB disk Engram (FLARE_ENGRAM_IO_DEPTH=1024), GPU KV 9.89M-10.03M tokens + 100G/node NVMe disk prefix cache (strict cross-scale isolation, drain=90s), MTP drafts=7 alpha=1.0",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC single-ring (no switch, MTU 9000, RoCEv2 GID 3)",
+    "model": "Dual-weight single-port :8100 (deepseek-v4.1-flash): Official deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) + MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored (436dfd65, 23 delta shards + 25 shared symlinks)",
+    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 80 speculative graphs, #1147 disk 25GiB Engram (1/2 tables RAM + resident scales + 8 workers), #1203 native FastByteLevelBpe, GPU KV 3.80M (Official) / 3.59M (MoonMath) with hostKvPages=0 + 100G/node per-weight NVMe disk prefix cache (drain=90s), MTP drafts=7 adaptive verification",
     "site_patches_to_watch": [
-      "helios/src/engram/reader.rs (COOP_TASKRUN, wait_min=8, PREFETCH_DISTANCE=16, FLARE_ENGRAM_IO_DEPTH=1024 override on #929)",
-      "helios/src/server/request.rs & inference.rs (ToolChoice::Named strict grammar + prompt lowering)",
-      "flare-cli/src/cli.rs (orbit_defaults().prefix_policy bridge for #884+#826)",
-      "hyperflare_recipes/components/attention_output.py (restore candidate_inputs import for #429)"
+      "helios/src/frontend/mod.rs (1-line #[cfg(test)] fast_bpe: None fixture patch for #1203+#1242; 0 production lines changed; drop once #1203 merges upstream)"
     ],
-    "beta_merged_prs": {
-      "NVIDIA/hyperflare-inference": [954, 953, 989, 992, 884, 969],
-      "local-inference-lab/flashinfer": [355, 403],
-      "local-inference-lab/hyperflare-recipes": [299]
+    "fast_track_prs": {
+      "NVIDIA/hyperflare-inference": [1179, 1203],
+      "local-inference-lab/flashinfer": [],
+      "local-inference-lab/hyperflare-recipes": []
+    },
+    "released_from_quarantine": {
+      "local-inference-lab/flashinfer": [540, 547],
+      "local-inference-lab/hyperflare-recipes": [283, 284, 454, 455]
     }
   },
   "deployed_commits": {
-    "NVIDIA/hyperflare-inference": "c9c0c36410ad",
-    "local-inference-lab/flashinfer": "03328b4a6638",
-    "local-inference-lab/hyperflare-recipes": "58c86ad8f931"
+    "NVIDIA/hyperflare-inference": "e6ec8ebc0601c218cd01148a430903c5cbec4835",
+    "local-inference-lab/flashinfer": "7519e8872c8bf9796de335adfd1726b14957f63d",
+    "local-inference-lab/hyperflare-recipes": "a0b713e2b6d3b7fd2722a8f819a484b7393e9b82"
   },
-  "updated_at": "2026-12-15T20:28:00+08:00"
+  "updated_at": "2026-12-20T05:39:05+08:00"
 }

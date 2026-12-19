@@ -6,6 +6,28 @@
 
 （空）
 
+## v2.6.0 — 2026-12-20
+
+**Hyperflare v2.6.0 TP4 三仓主线收敛 + `#1203` 原生 BPE + 单端口 `:8100` 三模式定版（tier C 升级）**：三仓同步至 `runtime@e6ec8ebc`（+ `#1179` + `#1203` 原生 Rust `FastByteLevelBpe`，**生产代码 0 行手改**）、`flashinfer@7519e887`（纯 `main` 零补丁，`#540` SWA32 Warp-9 修复已合入、`#547` 经完整 3 轮 L3 复验正式解除隔离）与 `recipes@a0b713e2`（纯 `main` 零补丁）；导出升级至 **16K 闭环 + 80 张投机图**（135 图/秩）；运行态按 `#1147` 统一收敛至 `disk 25GiB + resident scales` 并按 `#1178` 移除退役参数；单端口 `:8100` 支持 **三选一部署模式（仅原版 `official` / 仅无审核 `moonmath` / 双权重 `both`）**，并整合 **Eval v2（L0–L4）+ sparkDash 社区对榜工具**与 **Safetensors 权重差量下载指南（~2.56 GB 重建 MoonMath 23 差异片）**。
+
+### Added
+- **Eval v2 评测与无审双轨框架（`tools/eval_v2/`）**：完整引入脱敏可复用的 `L0 smoke`、`L1 quality`（内置冻结官方 1214 云 6 件评分归档，**0 云端 API 费用**，合规剔除 GSM8K 原题文本）、`L2 agent-soak`（43 项含 600K 12 针测与 8 路隔离）、`L3 perf`（669 请求 / 74 项指标）、`L4 compare`（附冻结 `v2.4.1-official-v2` 与 `v2.6-official-pr1203` 性能快照）、`uncensored` 62 题收集与离线盲审工具 `uncensored_review.py`，以及 14 项离线单元测试。
+- **sparkDash 社区对榜工具（`tools/sparkdash/`）**：引入 `sparkdash_{api,bench,report,site}.py`、v2.6 Official 参考摘要与 5 项离线单元测试（含 SHA256 篡改检测与响应正文脱敏），支持对接任意站点 sparkDash 实例。
+- **单端口 `:8100` 三模式部署控制器（`tools/boot/hyperflare_ctl.py` + `DEPLOY_MODE=official|moonmath|both`）**：统一支持仅原版、仅无审核、双权重三种部署模式；内置主秩 rank 0 先排空 `90s`、`--stage-only --tensor-parallel 4` 预分发验签、`--prestaged` 启动、两阶段空闲 UMA 整理、双权重各自独占 `100G` NVMe 前缀缓存与切换后 `T=1.0` 冒烟验收。
+- **Safetensors 权重差量下载与字节区间重建指南（`docs/45-weight-delta-download.md`）**：沉淀同哈希分片零下载软链复用 + Safetensors 8 字节头解析 + HTTP `Range` 字节区间拉取 + 整片回读 SHA256 验收的完整方法与 MoonMath 第 34 片实算例（25 片共享软链 + 23 差异片 `170.55 GB` 仅拉 **~2.56 GB** 有效载荷，节省 **~98.5%**）。
+- **极简补丁集（`patches/v2.6/`）与严格收据（`releases/2026-12-20-v2.6-hyperflare-tp4/`）**：生产代码 0 行手改，仅附 1 行 `#[cfg(test)]` 夹具补丁（`helios frontend::` 131 passed / 0 failed）；严格收据附 `eval-v2-l0-l4.json`、`sparkdash-v26-official.json`、`dual-weight-phase2.json` 三份脱敏证据。
+- **实战排障手册扩展（`docs/70-troubleshooting.md` §70.10）**：覆盖 `#1147` GPU KV 容量 vs 性能权衡、25h+ 长跑不可回收 Slab 累积与 `3→2→1→0` 四机有序重启根治（`SUnreclaim` `845 → 480.5 MiB`）、`#1178` 退役参数、CX7 `--stage-only --tensor-parallel 4` 预分发、Fail-Fast 纪律与 sparkDash 冷/热缓存预热避坑。
+
+### Changed
+- **性能与延迟全面提速**：
+  - **`#1203` `FastByteLevelBpe` 原生分词**：Structured 32K `21.45 → 0.20 ms`（`106.0×`）、512K `488.76 → 0.80 ms`（`609.0×`），推动 32K / 128K 热前缀 TTFT 压至 **`17.50 ms` / `32.12 ms`**（较 `v2.4.1` **`-38.54% / -42.88%`**）；
+  - **冷 Prefill 8K / 32K / 128K**：达 **`11,422.3 / 13,853.3 / 13,947.0` tok/s**（较 `v2.3.0` **`+14.55% / +11.71% / +9.43%`**）；
+  - **并发 Decode（`project-8k` & `local-code`）**：`project-8k` C1/C4/C16/C32 = **`103.60 / 206.02 / 409.74 / 609.43` tok/s**（较 `v2.3.0` **`+4.07% / +3.32% / +7.24% / +5.58%`**）；`local-code` C1/C4/C16/C32 = **`119.91 / 239.93 / 483.80 / 721.17` tok/s**（`Code C4` 创历史新高并正式解锁 `flashinfer #547`）；`mixed20` **20/20 PASS (`40.76 s`)**；
+  - **可选无审核 MoonMath**：无审抽检 **6/6 PASS**（`hardRefusals=0, steeringSidecar=false`），3 负载 C1 几何均速 **`78.474 tok/s`**（较 v2.5 `+3.48%`）；
+  - **GPU KV 容量权衡**：`#1147` `disk 25GiB` + 80 张投机图在四机有序重启后提供 Official **`3,801,088`** / MoonMath **`3,589,888`** tokens（`hostKvPages=0`，底线 `>= 3,000,000`）。
+- **质量与社区对榜验证**：Eval v2 L1 **PASS (`0`)**（`qeval 140/150` Δ `+0.00%`、`GSM8K 969/1000` Δ `-0.40%` `p=0.6291`，**0 单轮 WARN**，0 云端调用，7 项 `clamp_*` 全 `+0`）；sparkDash Official 5/5 阶段退出 `0`，Default-6 质量总分 **`96.8%`**（CI `95.8–97.6%`），Engram 行命中率 **`74.65%`**。
+- **两代收据保留**：`releases/2026-12-15-v2.2-deepseek-v41-1214/` 已以独立 commit 字节不动归档至 `releases/archive/`，顶层常驻 `v2.6.0` 与 `v2.3.0`。
+
 ## v2.3.0 — 2026-12-15
 
 **DeepSeek-V4.1-Flash-1214 WARMIND-DUO 单核双模定版（tier C 升级）**：三仓同步至 `hyperflare-inference@c9c0c364`（+6 PR）+ `flashinfer@03328b4a`（已原生合入 `#455/#456`，+2 PR）+ `hyperflare-recipes@58c86ad8`（已原生合入 `#377` `alpha_tensor`，+`#299`），编入 `jcartu/WARMIND-1214-Steering-Sidecar`（`684 KB`，显存仅增 `+0.02 GiB`）实现**单份核心同时对外提供 `:8100` 原版（`steering_scale=0.0`）与 `:8101` 纯 `asyncio` 无审反代（`steering_scale=1.0`）**；落地 64K UMA 启动前内存整理 + `vm.min_free_kbytes=262144` 根治长跑碎片衰减；单卡 GPU KV 刷新 **`10.03M tokens`**，Decode 刷新 **`project-8k C1 99.55 / C4 199.40 / C32 577.22 tok/s`**，20 路极限混合压测 `20/20 PASS`，直接清退旧双核释放 `1.26 TiB`。

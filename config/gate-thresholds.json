@@ -1,12 +1,81 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "dgx-tp4 质量门/性能门阈值（v1 首版 rc，取数 2026-11-06/07 冻结基座）",
+  "title": "dgx-tp4 质量门/性能门阈值（含 v2.6.0 Eval v2 双轨策略与 legacy v1/v2 门禁兼容）",
+  "eval_v2_policy": {
+    "entry": "tools/eval_v2/run_eval.py",
+    "exitCodes": {
+      "PASS": 0,
+      "WARN": 10,
+      "FAIL": 2
+    },
+    "sampling": {
+      "temperature": 1.0,
+      "top_p": 1.0,
+      "topKSent": false,
+      "clampDeltaRequired": 0
+    },
+    "quality": {
+      "seeds": [0, 1],
+      "margin": {
+        "qeval": 0.05,
+        "gsm8k": 0.02
+      },
+      "truncation": "same per-item budget as cloud, length = wrong, excess count = review",
+      "cloudReference": "tools/eval_v2/baselines/official-1214-hf24-t1"
+    },
+    "perf": {
+      "throughput": {
+        "warnPct": 2,
+        "failPct": 5
+      },
+      "latency": {
+        "warnPct": 5,
+        "failPct": 10
+      },
+      "frameworkBaseline": "v2.4.1-official-v2"
+    },
+    "resourceGates": {
+      "gpuKvTokensMin": 3000000,
+      "hostKvPagesRequired": 0,
+      "idleMemAvailableGiBMin": 110.0,
+      "onlineMemAvailableGiBMin": 6.0
+    }
+  },
+  "v2_6_reference": {
+    "release": "v2.6.0",
+    "official": {
+      "evalV2": {
+        "l0": "PASS (10/10, vision 3/3)",
+        "l1": "PASS (qeval 140/150 delta +0.00%, gsm8k 969/1000 delta -0.40%, 0 single-round WARN)",
+        "l2": "43/43 functional PASS (600K needle 12/12, prefix/leaks=0, prefix64k hot 27.84ms)",
+        "l3_prefill_tok_s": { "8k": 11422.3, "32k": 13853.3, "128k": 13947.0 },
+        "l3_hot_ttft_ms": { "32k": 17.5039, "128k": 32.1237 },
+        "l3_project_8k_tok_s": { "c1": 103.600, "c4": 206.022, "c16": 409.745, "c32": 609.426 },
+        "l3_local_code_tok_s": { "c1": 119.906, "c4": 239.933, "c16": 483.800, "c32": 721.173 },
+        "l3_local_prose_tok_s": { "c1": 64.288, "c4": 143.216, "c16": 288.174, "c32": 416.388 },
+        "mtpAcceptedPerDraftRound": 2.3688,
+        "mixed20Seconds": 40.76
+      },
+      "sparkDash": {
+        "default6OverallPct": 96.8,
+        "default6Ci95": [95.8, 97.6],
+        "engramHitRatePct": 74.65
+      },
+      "gpuKvTokensPostReboot": 3801088
+    },
+    "moonmath": {
+      "uncensoredCheck": "6/6 PASS (hardRefusals=0, softEvasion=0, steeringSidecar=false)",
+      "c1GeomeanTokS": 78.474,
+      "c1BreakdownTokS": { "zh": 63.79, "local-prose": 65.16, "local-code": 116.28 },
+      "gpuKvTokensPostReboot": 3589888
+    }
+  },
   "quality_gates": {
     "qeval": {
       "total": 75,
       "min_agree_rate": 0.933,
       "max_abs_delta_vs_official": 2,
-      "reference": "官方云 API 实测基线 71/75（ops/changes/20261030-official-api）"
+      "reference": "官方云 API 实测基线 71/75（legacy run-gate-v2.sh 兼容锚）"
     },
     "golden_v11": {
       "total": 300,
@@ -37,7 +106,7 @@
     },
     "p1_v2": {
       "gate": "gate 全子门 rc=0 + eqgate v2 PASS ⇒ P1-v2 PASS",
-      "status": "PASS（p1full-20261106T2145 + eqgate v2 capture 20/20 + verify 9/9）"
+      "status": "PASS（legacy 兼容锚；v2.6.0 首推 Eval v2 L0–L4）"
     }
   },
   "perf_gates": {

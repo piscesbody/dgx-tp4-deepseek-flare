@@ -4,7 +4,7 @@
 # 语义：
 #   1. 读取 $TP4F_SITE（缺省 <repo>/site/site.env）；
 #   2. 逐键校验必填项与占位符：出现 CHANGEME / <...> / RFC5737 文档地址即拒绝执行（fail-closed）；
-#   3. 导出规范化变量 TP4F_* 供工具消费；派生 API_URL / FABRIC_TARGETS。
+#   3. 导出规范化变量 TP4F_* 供工具消费；派生 API_URL / 双权重前缀缓存 / FABRIC_TARGETS。
 # 退出码：0=加载成功；2=配置缺失或占位符未替换。
 
 set -euo pipefail
@@ -40,9 +40,9 @@ for k in $_required; do
   esac
 done
 
-# RFC 5737 文档地址检测（MGMT_IPS / MASTER_IP / RENDEZVOUS_ADDR）
-if printf '%s\n' ${MGMT_IPS} ${MASTER_IP} ${RENDEZVOUS_ADDR:-} | grep -Eq '^(192\.0\.2|198\.51\.100|203\.0\.113)\.'; then
-  fail "管理/rendezvous 地址仍为 RFC5737 文档地址，请填本站实际地址"
+# RFC 5737 文档地址检测（MGMT_IPS / MASTER_IP / RENDEZVOUS_ADDR / 可选外部 URL）
+if printf '%s\n' ${MGMT_IPS} ${MASTER_IP} ${RENDEZVOUS_ADDR:-} ${SPARKDASH_URL:-} ${SPARKTOP_HEALTH_URL:-} | grep -Eq '(^|://)(192\.0\.2|198\.51\.100|203\.0\.113)\.'; then
+  fail "管理/rendezvous/外部服务地址仍为 RFC5737 文档地址，请填本站实际地址"
 fi
 
 # ---- 规范化导出 ----
@@ -50,17 +50,65 @@ export TP4F_NODES="$NODES"
 export TP4F_SSH_USER="$SSH_USER"
 export TP4F_MGMT_IPS="$MGMT_IPS"
 export TP4F_MASTER_IP="$MASTER_IP"
+export TP4F_SSH_HOP_ROUTES="${SSH_HOP_ROUTES:-}"
 export TP4F_API_PORT="${API_PORT:-8100}"
 export TP4F_API_URL="${API_URL:-http://${MASTER_IP}:${API_PORT:-8100}}"
 export TP4F_NODE1_HOSTNAME="${NODE1_HOSTNAME:-}"
 export TP4F_V2_ROOT="${V2_ROOT:-$NODE_WORKROOT/hyperflare-v2}"
-export TP4F_PREFIX_CACHE_DIR="${PREFIX_CACHE_DIR:-$TP4F_V2_ROOT/prefix-cache}"
+
+export TP4F_DEPLOY_MODE="${DEPLOY_MODE:-official}"
+case "$TP4F_DEPLOY_MODE" in
+  official)
+    export TP4F_ENABLED_WEIGHTS="official"
+    export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-official}"
+    [[ "$TP4F_ACTIVE_WEIGHT" == "official" ]] || fail "DEPLOY_MODE=official 不允许 ACTIVE_WEIGHT=$TP4F_ACTIVE_WEIGHT"
+    ;;
+  moonmath)
+    export TP4F_ENABLED_WEIGHTS="moonmath"
+    export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-moonmath}"
+    [[ "$TP4F_ACTIVE_WEIGHT" == "moonmath" ]] || fail "DEPLOY_MODE=moonmath 不允许 ACTIVE_WEIGHT=$TP4F_ACTIVE_WEIGHT"
+    ;;
+  both)
+    export TP4F_ENABLED_WEIGHTS="official moonmath"
+    export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-official}"
+    case "$TP4F_ACTIVE_WEIGHT" in
+      official|moonmath) ;;
+      *) fail "ACTIVE_WEIGHT 仅支持 official 或 moonmath，收到：$TP4F_ACTIVE_WEIGHT" ;;
+    esac
+    ;;
+  *)
+    fail "DEPLOY_MODE 仅支持 official、moonmath 或 both，收到：$TP4F_DEPLOY_MODE"
+    ;;
+esac
+export TP4F_OFFICIAL_CORE_NAME="${OFFICIAL_CORE_NAME:-}"
+export TP4F_MOONMATH_CORE_NAME="${MOONMATH_CORE_NAME:-}"
+export TP4F_OFFICIAL_MODEL_DIR="${OFFICIAL_MODEL_DIR:-$CHECKPOINT_DIR}"
+if [[ -n "${MOONMATH_MODEL_DIR:-}" ]]; then
+  export TP4F_MOONMATH_MODEL_DIR="$MOONMATH_MODEL_DIR"
+elif [[ "$TP4F_DEPLOY_MODE" == "moonmath" ]]; then
+  export TP4F_MOONMATH_MODEL_DIR="$CHECKPOINT_DIR"
+else
+  export TP4F_MOONMATH_MODEL_DIR=""
+fi
+export TP4F_PREFIX_CACHE_OFFICIAL="${PREFIX_CACHE_OFFICIAL:-$TP4F_V2_ROOT/prefix-cache-official}"
+export TP4F_PREFIX_CACHE_MOONMATH="${PREFIX_CACHE_MOONMATH:-$TP4F_V2_ROOT/prefix-cache-moonmath}"
+if [[ -n "${PREFIX_CACHE_DIR:-}" ]]; then
+  export TP4F_PREFIX_CACHE_DIR="$PREFIX_CACHE_DIR"
+elif [[ "$TP4F_ACTIVE_WEIGHT" == "moonmath" ]]; then
+  export TP4F_PREFIX_CACHE_DIR="$TP4F_PREFIX_CACHE_MOONMATH"
+else
+  export TP4F_PREFIX_CACHE_DIR="$TP4F_PREFIX_CACHE_OFFICIAL"
+fi
+
 export TP4F_PREFIX_CACHE_LIMIT="${PREFIX_CACHE_LIMIT:-100G}"
 export TP4F_PREFIX_CACHE_DRAIN="${PREFIX_CACHE_DRAIN:-90s}"
-export TP4F_ENGRAM_CACHE_SIZE="${ENGRAM_CACHE_SIZE:-22GiB}"
+export TP4F_ENGRAM_CACHE_SIZE="${ENGRAM_CACHE_SIZE:-25GiB}"
 export TP4F_MEMORY_LIMIT="${MEMORY_LIMIT:--10GiB}"
 export TP4F_CORE_NAME="${CORE_NAME:-}"
 export TP4F_PUBLISHER_FINGERPRINT="${PUBLISHER_FINGERPRINT:-}"
+export TP4F_SPARKDASH_URL="${SPARKDASH_URL:-}"
+export TP4F_SPARKTOP_HEALTH_URL="${SPARKTOP_HEALTH_URL:-}"
+export TP4F_EVAL_WSL_DISTRO="${EVAL_WSL_DISTRO:-}"
 export TP4F_FABRIC_NET_BASE="${FABRIC_NET_BASE:-10.100}"
 export TP4F_FABRIC_IFACES="${FABRIC_IFACES:-enp1s0f0np0,enp1s0f1np1}"
 export TP4F_FABRIC_MTU="${FABRIC_MTU:-9000}"

@@ -4,55 +4,55 @@
 
 # ⚡ dgx-tp4-deepseek-flare
 
-**Four Deskside Boxes · Four DAC Cables · Zero Switches · One Core Serving Both Official & Uncensored Ports Simultaneously**
+**Four Deskside Boxes · Four DAC Cables · Zero Switches · Zero-Patch Mainline Stack · Single-Port 3-Mode Deployment**
 
-*Production Bare-Metal Recipe for **DeepSeek-V4.1-Flash-1214 WARMIND-DUO × Hyperflare TP4** on 4× NVIDIA DGX Spark (GB10 / SM121)*
+*Production Bare-Metal Recipe for **DeepSeek-V4.1-Flash-1214 × Hyperflare v2.6.0 TP4** on 4× NVIDIA DGX Spark (GB10 / SM121)*
 
-[![Release](https://img.shields.io/badge/release-v2.3.0-00E5FF?style=flat-square&labelColor=0D1117)](releases/CURRENT.json)
-[![Model](https://img.shields.io/badge/model-DeepSeek--V4.1--Flash--1214%20DUO-7C4DFF?style=flat-square&labelColor=0D1117)](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
-[![Dual Mode](https://img.shields.io/badge/dual--port-%3A8100%200.0%20%7C%20%3A8101%201.0-FF4081?style=flat-square&labelColor=0D1117)](tools/boot/uncensored_proxy.py)
+[![Release](https://img.shields.io/badge/release-v2.6.0-00E5FF?style=flat-square&labelColor=0D1117)](releases/CURRENT.json)
+[![Model](https://img.shields.io/badge/model-DeepSeek--V4.1--Flash--1214-7C4DFF?style=flat-square&labelColor=0D1117)](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
+[![Deploy Modes](https://img.shields.io/badge/modes-official%20%7C%20moonmath%20%7C%20both-FF4081?style=flat-square&labelColor=0D1117)](AI-RUNBOOK.md)
 [![Fabric](https://img.shields.io/badge/fabric-4%C3%97200G%20CX7%20Closed%20Ring-00E676?style=flat-square&labelColor=0D1117)](docs/10-fabric.md)
-[![Quality](https://img.shields.io/badge/quality%20%26%20stress-ALL%20PASS%20%2820%2F20%29-00E676?style=flat-square&labelColor=0D1117)](releases/2026-12-15-v2.3-warmind-duo/receipt.json)
+[![Eval v2](https://img.shields.io/badge/Eval%20v2%20%26%20sparkDash-74%2F74%20%7C%2096.8%25-00E676?style=flat-square&labelColor=0D1117)](releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json)
 [![License](https://img.shields.io/badge/license-MIT-90A4AE?style=flat-square&labelColor=0D1117)](LICENSE)
 
-[Quickstart](#-quickstart--ai-pilot-autopilot) · [Benchmarks](#-verified-scoreboard-v230) · [Dual-Mode Core](#-one-core-two-ports-official--uncensored-concurrent) · [Engineering Decisions](#-six-engineering-decisions-that-made-it-fly) · [Sweet Spot](#-32c-concurrency-sweet-spot) · [9-Step Guide](#-nine-step-replication-roadmap) · [Receipt](releases/CURRENT.json)
+[3-Mode AI Autopilot](#-quickstart--ai-pilot-autopilot-3-modes) · [Scoreboard](#-verified-scoreboard-v260) · [~2.56 GB Delta Download](#-three-deployment-modes--safetensors-delta-download-256-gb) · [Engineering Decisions](#-six-engineering-decisions-that-made-it-fly) · [10-Step Roadmap](#️-ten-step-replication-roadmap) · [Receipt](releases/CURRENT.json)
 
 </div>
 
 ---
 
-> **The `v2.3.0` elevator pitch**: No $20K InfiniBand switch, and no more maintaining two 250+ GiB exported cores with 60-second restarts to switch between official and uncensored models. This recipe compiles the `668 KiB` **`jcartu/WARMIND-1214-Steering-Sidecar`** directly into a single **`DeepSeek-V4.1-Flash-1214`** TP4 closed-ring core (**`+0.02 GiB` VRAM delta**), simultaneously exposing **`:8100`** (official equivalent `steering_scale=0.0`) and **`:8101`** (pure stdlib `asyncio` uncensored proxy injecting `steering_scale=1.0`) with cryptographically isolated GPU KV & NVMe prefix caches. Paired with **pre-start 64K UMA defrag + `vm.min_free_kbytes=262144`**, it delivers a **10.03M-token GPU KV pool per rank, 577.2 tok/s C32 decode, 12.7K tok/s cold prefill, and 20/20 zero-error mixed stress stability** on 4× NVIDIA DGX Spark.
+> **The `v2.6.0` elevator pitch**: No $20K InfiniBand switch, and no more heavy local patch queues. **`flashinfer` and `hyperflare-recipes` converge onto pure zero-patch `main`** (`#540` merged, `#547` cleared from quarantine), while **`hyperflare-inference` has zero production-line hand-edits** (just `#1179` + `#1203` native Rust `FastByteLevelBpe`: `106×` faster at 32K, `609×` at 512K). Export steps up to **16K closed-ring + 80 speculative graphs**, runtime converges on `#1147` **`disk 25GiB + resident scales`**, and single-port **`:8100`** supports **3 clean deployment modes** (`official` default / optional uncensored `moonmath` / `both` with lossless switching — plus a **Safetensors HTTP `Range` delta-download technique that rebuilds MoonMath's 23 changed shards in ~2.56 GB, saving ~98.5% bandwidth**). Verified end-to-end on 4× NVIDIA DGX Spark across **Eval v2 (L0–L4, 74/74 metrics zero perf regressions) + sparkDash community benchmark (`96.8%` Default-6) + MoonMath 6/6 uncensored check**: **`13.95K tok/s`** cold prefill, **`17.50 / 32.12 ms`** hot 32K/128K TTFT, **`609.4 tok/s`** `project-8k C32`, and **`721.2 tok/s`** `local-code C32`.
 
 ```text
                     ┌──────────────────────────────────────────┐
                     │  Switchless 4×200G ConnectX-7 DAC Ring   │
-                    │    MTU 9000 · RoCEv2 GID 3 · 0 Switch    │
+                    │  MTU 9000 · RoCEv2 GID 3 · 16 Service QP │
                     └──────────────────────────────────────────┘
 
         ┌──────────────────────────┐   200G DAC   ┌──────────────────────────┐
         │  Node 1 (Rank 0 · Lead)  │◄────────────►│  Node 2 (Rank 1)         │
-        │  :8100 Official (0.0)    │              │  100G NVMe Prefix Cache  │
-        │  :8101 Uncensored (1.0)  │              │  22G Disk Engram         │
-        │  475G HF Weights (Only!) │              │  0 B Raw Weights Stored  │
-        │  10.03M GPU KV · MemGuard│              │  64K UMA Defrag + sysctl │
+        │  :8100 deepseek-v4.1-flash              │  100G NVMe Cache/Weight  │
+        │  official | moonmath | both             │  #1147 disk 25G (1/2 RAM)│
+        │  Raw Weights Only Here   │              │  0 B Raw Weights Stored  │
+        │  3.80M/3.59M KV · MemGuard              │  --prestaged Signed Boot │
         └────────────▲─────────────┘              └────────────▲─────────────┘
                      │ 200G DAC                                │ 200G DAC
                      ▼                                         ▼
         ┌──────────────────────────┐   200G DAC   ┌──────────────────────────┐
         │  Node 4 (Rank 3)         │◄────────────►│  Node 3 (Rank 2)         │
-        │  100G NVMe Prefix Cache  │              │  100G NVMe Prefix Cache  │
-        │  22G Disk Engram         │              │  22G Disk Engram         │
+        │  100G NVMe Cache/Weight  │              │  100G NVMe Cache/Weight  │
+        │  #1147 disk 25G (1/2 RAM)│              │  #1147 disk 25G (1/2 RAM)│
         │  0 B Raw Weights Stored  │              │  0 B Raw Weights Stored  │
         └──────────────────────────┘              └──────────────────────────┘
 ```
 
 ---
 
-## ⚡ Headline Telemetry (`v2.3.0` · Frozen 2026-12-15)
+## ⚡ Headline Telemetry (`v2.6.0` · Frozen 2026-12-20)
 
-| Peak Throughput (`project-8k C=32`) | Single-Stream Thinking (`C=1`) | Cold Prefill (`128K`) | GPU KV Pool / Rank | `GSM8K` (vs Official 1214 Cloud) | 20-Way Mixed Stress Probe |
+| 32K / 128K Hot TTFT (`#1203 BPE`) | Cold Prefill (`32K / 128K`) | Peak Decode (`project-8k` / `code C32`) | Eval v2 L1 (`0 Cloud Calls`) | sparkDash Community (`Default-6`) | Post-Reboot GPU KV (`#1147`) |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`577.2 tok/s`**<br><sub>115.3% official · +1.5% vs v2.2</sub> | **`99.55 tok/s`**<br><sub>+5.5% vs v2.2 · Code C1 `112.4`</sub> | **`12,745 tok/s`**<br><sub>109.3% official · 0% 0/1 delta</sub> | **`10,034,176 tok`**<br><sub>9.89M live + 400G NVMe</sub> | **`96.2–96.4%`**<br><sub>McNemar `p=0.77/1.00` · 0 err</sub> | **`20/20 PASS`**<br><sub>45.32s · 64K+128K+think+tools</sub> |
+| **`17.50 / 32.12 ms`**<br><sub>`-38.5% / -42.9%` vs v2.4.1</sub> | **`13,853 / 13,947 tok/s`**<br><sub>`+11.71% / +9.43%` vs v2.3.0</sub> | **`609.4 / 721.2 tok/s`**<br><sub>`project-8k C32` `+5.58%` vs v2.3</sub> | **`140/150` · `969/1000`**<br><sub>`qeval` Δ0.0% · `GSM8K` 0 WARN</sub> | **`96.8%`**<br><sub>CI `95.8–97.6%` · Engram `74.65%`</sub> | **`3.80M / 3.59M tok`**<br><sub>Official / MoonMath · `hostKv=0`</sub> |
 
 ---
 
@@ -63,139 +63,172 @@
 
 | Component | Frozen Anchor |
 |---|---|
-| **Release & Receipt** | **`v2.3.0`** (tier C frozen · [receipt.json](releases/2026-12-15-v2.3-warmind-duo/receipt.json) · [CHANGELOG](CHANGELOG.md)) |
-| **Model & Sidecar** | **`deepseek-ai/DeepSeek-V4.1-Flash-1214`** (`8108c1f4`, 475.26 GiB, **Node 1 only**) + **`jcartu/WARMIND-1214-Steering-Sidecar`** (`684,164 B`, SHA256 `eef3a7cb…21b3f`, `+0.02 GiB` VRAM) |
-| **Upstream 3-Repo Stack** | `NVIDIA/hyperflare-inference@c9c0c364` (+6 PRs) · `local-inference-lab/flashinfer@03328b4a` (`#455/#456` merged +2 PRs) · `local-inference-lab/hyperflare-recipes@58c86ad8` (`#377` `alpha_tensor` merged +`#299`) |
-| **Site Patches** | **0 patches** on `flashinfer`; only 4 tiny patches in [patches/v2.3/](patches/v2.3/README.md): 3 on `runtime` (`FLARE_ENGRAM_IO_DEPTH=1024`, `ToolChoice::Named`, 1-line `#884/#826` bridge) + 1 on `recipes` (1-line missing `candidate_inputs` import from `#429`) |
-| **Build Anchors** | `flare` SHA256 `b6b19542…f433e9` · Single DUO Core `gb10-tp4-202612150730` (16K closed-ring `ring_rsag_allreduce=True` + `--steering-sidecar`, fixed VRAM `74.55 GiB`) |
-| **Dual Endpoints** | **`:8100`** native `flare` (default `steering_scale=0.0`) · **`:8101`** [tools/boot/uncensored_proxy.py](tools/boot/uncensored_proxy.py) (pure stdlib `asyncio`, `backlog=256`, injects `steering_scale=1.0`, verified `32/32` C32 burst in `3.52s`) |
-| **Runtime & Guardrails** | 4× `systemd` user units (`Restart=no` · `TimeoutStopSec=120`) + UMA `MemGuard` (soft 4 GiB / hard 2.5 GiB `SIGKILL`) + pre-start 4-node UMA defrag ([gb10-uma-defrag.sh](tools/system/gb10-uma-defrag.sh)) + `/etc/sysctl.d/99-gb10-uma.conf` (`vm.min_free_kbytes=262144`) |
-| **Storage & Memory** | `22 GiB` disk Engram (8 workers) + `100G`/node NVMe prefix cache (`--prefix-cache-drain-on-shutdown=90s`) · Steady online `MemAvailable = 9.33–9.95 GiB` |
-| **Host Platform** | Kernel `7.0.0-1019-nvidia-64k` · Driver `580.178.04` · CX7 `28.50.1002` · BIOS `0ACUM028` · GPU `300–2500 MHz` |
+| **Release & Receipt** | **`v2.6.0`** (tier C frozen · [receipt.json](releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json) · [CHANGELOG](CHANGELOG.md)) |
+| **Weights (3 Modes)** | Default official: **`deepseek-ai/DeepSeek-V4.1-Flash-1214`** (`8108c1f4`)<br>Optional uncensored: **`MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored`** (`436dfd65` — 25 identical shards symlinked + 23 delta shards rebuilt via ~2.56 GB Range download) |
+| **Upstream 3-Repo Stack** | `NVIDIA/hyperflare-inference@e6ec8ebc` (+ `#1179`, `#1203`) · `local-inference-lab/flashinfer@7519e887` (**pure main**, `#540` merged, `#547` cleared) · `local-inference-lab/hyperflare-recipes@a0b713e2` (**pure main**) |
+| **Site Patches** | **0 patches on `flashinfer` · 0 on `recipes` · 0 production lines on `runtime`**; only 1-line `#[cfg(test)]` test fixture patch in [patches/v2.6/](patches/v2.6/README.md) (`helios frontend::` 131 passed / 0 failed) |
+| **Build & Export Anchors** | `flare` SHA256 `610445d2…da7bfe19` · 16K closed-ring + **80 speculative graphs** (135 graphs/rank, 4/4 SASS double-read verified): Official `gb10-tp4-202612191150/1152` (`1,837.95 s` warm) · MoonMath `gb10-tp4-202612192043/2045` (`1,666.09 s` warm) |
+| **Single-Port Lifecycle** | `0.0.0.0:8100` (`deepseek-v4.1-flash`, zero sidecar), supporting `DEPLOY_MODE=official \| moonmath \| both`; [hyperflare_ctl.py](tools/boot/hyperflare_ctl.py) enforces rank-0-first `90s` drain, `--stage-only --tensor-parallel 4` pre-staging & `--prestaged` boot |
+| **Engram & Prefix Cache** | `#1147` `--embedding-table-storage disk --embedding-table-cache-size 25GiB --embedding-table-resident-scales --embedding-table-workers 8` (`1/2 tables RAM + disk+RAM scales`) + isolated `100G`/node NVMe cache per weight (`prefix-cache-{official,moonmath}`) |
+| **Guardrails & Platform** | 4× `systemd` (`Restart=no` · `TimeoutStopSec=120`) + `MemGuard` (4 GiB soft / 2.5 GiB hard) + 2-stage idle UMA defrag + Kernel `7.0.0-1019-nvidia-64k` · Driver `580.178.04` · CX7 `28.50.1002` · BIOS `0ACUM028` · GPU `300–2500 MHz` |
 
 </details>
 
 ---
 
-## 🔀 One Core, Two Ports: Official & Uncensored Concurrent
+## 🔀 Three Deployment Modes & Safetensors Delta Download (~2.56 GB)
 
-No more keeping two 250+ GiB exported cores on disk or taking a 60-second service restart to toggle refusal steering. The DUO core natively advertises `core_parameters: [{name: "steering_scale", default: 0.0, range: [0.0, 1.0]}]` via `/v1/models`:
+MoonMath is an **optional uncensored weight**. Pick one mode in `site/site.env` (`DEPLOY_MODE`) and every export, boot, switch, and verification script adapts automatically:
 
-- **Official-equivalent mode**: Point any OpenAI client to **`http://<node1>:8100/v1`** — zero extra fields required (`steering_scale = 0.0` by default).
-- **Zero-config uncensored mode**: Point to **`http://<node1>:8101/v1`** (`hyperflare-uncensored-proxy.service`) — transparently injects `core_parameters.steering_scale = 1.0` with full SSE streaming passthrough (and respects explicit client overrides).
-- **Per-request control on `:8100`**: Pass `"core_parameters": {"steering_scale": 1.0}` directly in any `/v1/chat/completions` body.
-- **Cryptographically isolated cross-scale prefix cache**: Tested live on one running instance with the same 4K prompt: `s=0.0` warm hit `4,017/4,026` → `s=1.0` cross-hit **`0`** → `s=1.0` warm hit `4,027` → `s=1.5` clamped hit `4,027` → returning to `s=0.0` hits `4,027`. Zero bleed across GPU KV or NVMe prefix cache.
+| `DEPLOY_MODE` | Best For | Node 1 Raw Weight Prep | Exported Cores & Prefix Cache | Verification Track |
+|---|---|---|---|---|
+| **`official`** *(default)* | Official baseline & standard production | Standard pull of Official 1214 (48 shards, ~475 GiB) | Official core only + `prefix-cache-official` | Eval v2 **L0 → L1 → L2 → L3** (+ optional sparkDash) |
+| **`moonmath`** | Uncensored-only single weight on `:8100` | Standard pull of MoonMath 48 shards (or delta if Official exists) | MoonMath core only + `prefix-cache-moonmath` | Eval v2 **L0 → `uncensored` 62q** + optional C1 |
+| **`both`** | Lossless single-port `:8100` switching | Official 48-shard base + **[docs/45](docs/45-weight-delta-download.md) Safetensors delta download** (25 symlinks + **~2.56 GB** Range pull for 23 shards) | Both cores prestaged with strictly isolated `100G`/node NVMe caches | Official L0–L3 + MoonMath L0/uncensored/C1 + round-trip switch |
 
-> **Gateway Integration Tip (CPAMC / OneAPI / LiteLLM)**: Hyperflare accepts `reasoning_effort` values `none / minimal / low / medium / high / xhigh / max`, but rejects `"auto"` with **HTTP 400** (uncheck `auto` in your gateway's reasoning presets). Also avoid unnecessary `top_logprobs` in production traffic (see [docs/70 §70.9](docs/70-troubleshooting.md)).
+> **💡 How dual-weight prep downloads only ~2.56 GB (see [docs/45 — Safetensors Delta Download Guide](docs/45-weight-delta-download.md))**
+> Compared to Official `8108c1f4`, MoonMath `436dfd65` has **25 byte-identical shards** (0-byte symlink reuse) and **23 modified shards (170.55 GB)**. By parsing each shard's 8-byte header length + JSON `data_offsets`, pulling only changed tensor byte intervals via HTTP `Range: bytes=a-(b-1)` (preserving exact target raw headers), and verifying full-shard SHA256 readback, total public transfer drops to **`2,564,449,434` bytes (~2.56 GB — ~98.5% saved)** with 23/23 SHA256 verified and ~316 GiB saved on Node 1 disk.
 
 ---
 
-## 📊 Verified Scoreboard (`v2.3.0`)
+## 📊 Verified Scoreboard (`v2.6.0`)
 
-> Quality gates are aligned against a fresh **Official DeepSeek-1214 Cloud anchor (`deepseek-flash`: `qeval 71/75`, `GSM8K 483/500 = 96.6%`)**. Performance numbers are measured post-reboot on the production-identical 4-node ring. Machine-readable evidence: [releases/2026-12-15-v2.3-warmind-duo/receipt.json](releases/2026-12-15-v2.3-warmind-duo/receipt.json).
+> Engineering gates run under **[Eval v2](tools/eval_v2/README.md)** (fixed `T=1.0, top_p=1.0`, `top_k` omitted, **0 cloud API calls**, all 7 `clamp_*` deltas = `0`, zero hardware errors), complemented by the 5-stage **[sparkDash](tools/sparkdash/baselines/v2.6-official-pr1203/SUMMARY.md)** community suite. Every figure matches [receipt.json](releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json).
 
-### 1. Performance Gate: **7/7 Official GB10 Cells `stable_gain: true`** (Aged vs Fresh Reboot)
+### 1. Eval v2 Official · Cold Prefill, Hot Prefix TTFT & Concurrent Decode (L3: 74/74 Zero Perf Regressions)
 
-#### Cold Prefill Throughput (tok/s)
-| Prompt Length | Official GB10 Baseline | `v2.2.0` (Standalone) | `v2.3.0` (Aged Uptime) | **`v2.3.0` (Fresh Reboot)** | Reboot Recovery | vs Official GB10 |
-|---:|---:|---:|---:|---:|---:|---:|
-| **8K** | 9,710.0 | 10,633.0 | 9,886.2 | **`9,971.4`** | +0.9% | **102.7%** |
-| **32K** | 11,337.0 | 13,084.3 | 12,093.1 | **`12,401.0`** | **+2.6%** | **109.4%** |
-| **128K** | 11,658.0 | 13,308.3 | 12,319.9 | **`12,745.1`** | **+3.5%** | **109.3%** |
+#### Cold Prefill Throughput (tok/s) & `#1203` Hot Prefix TTFT (hitRate `1.0`)
+| Metric | `v2.3.0` | `v2.4.1` Baseline | **`v2.6.0` (`#1203` + 80 Graphs)** | vs `v2.3.0` | vs `v2.4.1` |
+|---|---:|---:|---:|---:|---:|
+| **Cold Prefill `8K`** | 9,971.4 | 10,006.4 | **`11,422.3 tok/s`** | **+14.55%** | +14.15% |
+| **Cold Prefill `32K`** | 12,401.0 | 12,724.3 | **`13,853.3 tok/s`** | **+11.71%** | +8.87% |
+| **Cold Prefill `128K`** | 12,745.1 | 13,438.2 | **`13,947.0 tok/s`** | **+9.43%** | +3.79% |
+| **Hot Prefix TTFT `32K`** (cold `2,592.6 ms`) | — | 28.48 ms | **`17.50 ms`** | — | **-38.54%** |
+| **Hot Prefix TTFT `128K`** (cold `9,471.1 ms`) | — | 56.24 ms | **`32.12 ms`** | — | **-42.88%** |
 
-<sub>Note: Injecting the L4–36 steering vector unfuses residual-add on those layers, accounting for ~4.2% lower cold prefill vs standalone `v2.2.0`; `scale=1.0` vs `scale=0.0` shows zero throughput penalty (±0.5%).</sub>
-
-#### Decode Throughput (tok/s · MTP `drafts=7`, `alpha=1.0`)
+#### Concurrent Decode Throughput (tok/s · Common Window · `TPOT P99` below)
 | Workload | `C=1` | `C=4` | `C=16` | `C=32` | Highlights |
 |---|---:|---:|---:|---:|---|
-| **`project-8k` (8K Thinking)** | **`99.55`** | **`199.40`** | **`382.08`** | **`577.22`** | C1 **+5.5%** vs v2.2 (**+9.1%** vs aged); C32 hits **115.3% official** |
-| **`local-code` (Non-Thinking)** | **`112.36`** | **`234.90`** | **`464.66`** | — | C1 **+5.1%** vs aged; C4 sets new high **`234.90`** |
+| **`project-8k` (8K Thinking)** | **`103.60`**<br><sub>(`9.83 ms`)</sub> | **`206.02`**<br><sub>(`20.40 ms`)</sub> | **`409.74`**<br><sub>(`41.91 ms`)</sub> | **`609.43`**<br><sub>(`55.87 ms`)</sub> | **`+4.07% / +3.32% / +7.24% / +5.58%`** vs `v2.3.0` |
+| **`local-code` (Non-Thinking)** | **`119.91`**<br><sub>(`8.63 ms`)</sub> | **`239.93`**<br><sub>(`18.09 ms`)</sub> | **`483.80`**<br><sub>(`34.88 ms`)</sub> | **`721.17`**<br><sub>(`46.91 ms`)</sub> | All-time high `Code C4 = 239.93`; clears **`flashinfer #547`** quarantine |
+| **`local-prose` (Non-Thinking)** | **`64.29`**<br><sub>(`16.05 ms`)</sub> | **`143.22`**<br><sub>(`28.45 ms`)</sub> | **`288.17`**<br><sub>(`56.44 ms`)</sub> | **`416.39`**<br><sub>(`78.91 ms`)</sub> | `+10.85%` C32 vs `v2.4.1`; MTP `2.3688` · `mixed20` **20/20 (`40.76 s`)** |
 
-### 2. Quality & Stress Gate: **All Green (A/B/C Controlled vs Official 1214 Cloud)**
+### 2. sparkDash Community Suite · Prefill (16K–256K) & Decode (C1–C32) Breakdown
 
-| Gate | DUO `scale=0.0` (Official) | DUO `scale=1.0` (Uncensored) | Official 1214 Cloud / Verdict |
-|---|---|---|---|
-| **`qeval`** (75 tasks) | **`71 / 75`** (`97.3%` item agree) | **`70 / 75`** (`96.0%` item agree) | Official cloud `71/75` (94.7%) |
-| **`GSM8K`** (500q) | **`96.2% / 96.4%`** (`481 / 482`) | **`96.0%`** (`480/500`) | Official cloud `483/500 (96.6%)`, McNemar `p = 0.77 / 1.00 / 0.63` |
-| **`needle 600k`** | **PASS (`31.54 s`)** | **PASS (`30.44 s`)** | `prompt_tokens = 394,714` exact token match |
-| **`eqgate_v2 ×3`** | **`20/20 × 3`** | **`20/20 × 3`** | 100% semantic stability pre- and post-cutover |
-| **`tool_gate`** (20 scenarios × 2 temps) | **PASS (`0 derail`)** | **`20/20 @ T=0.0 & 0.3`** | Native 1214 strict tool calling — zero `dsml.rs` workaround |
-| **Cross-Scale Cache Isolation** | `s=0.0` warm hit `4,017` | `s=1.0` cross hit **`0`** | Zero bleed across scales; `s=1.5` clamps cleanly to `1.0` |
-| **20-Way Mixed Stress Probe** | **`20/20 PASS` (`45.32 s`, 0 err)** | Concurrent 64K@0.0 + 128K@1.0 + 12× thinking + 6× forced Named Tool | Solidified in [tools/perf/mixed_stress_probe.py](tools/perf/mixed_stress_probe.py) |
-| **`:8101` C32 Burst** | — | **`32/32 PASS` (`3.52 s`)** | Pure `asyncio` proxy (`backlog=256`), zero dropped sockets |
+> **Two strictly separate cache regimes — never conflated**:
+> - **Left column · Official `1150/1152` (Fresh Isolated-Cache Audit · `3.00M` KV)**: Full 5-stage community snapshot ([SUMMARY.md](tools/sparkdash/baselines/v2.6-official-pr1203/SUMMARY.md), [sparkdash-v26-official.json](releases/2026-12-20-v2.6-hyperflare-tp4/evidence/sparkdash-v26-official.json)). Because it ran first on an empty isolated prefix cache, `C2–C32` had `C/2` cold streams per level hitting `terminal_prefill512` (~120–140 ms/stream), raising apparent TTFT and compressing the 400-token decode window.
+> - **Right column · MoonMath `2043/2045` (Post-Reboot Warm Production Reference · `3.59M` KV)**: 4 read-only history runs recorded `2026-12-20 05:44–05:58` right after orderly reboot & promotion (`prefill 606198c5`, `structured 3ba2b07c`, `code 883dc29f`, `prose bd2c3967`; sanitized evidence in [sparkdash-v26-moonmath-warm.json](releases/2026-12-20-v2.6-hyperflare-tp4/evidence/sparkdash-v26-moonmath-warm.json)), showing full warmed throughput (`Code C1–C32` & `Structured C1–C8/C32` 100% warm; `Structured C16` 13/16 warm; `Prose C1–C16` 100% warm, `C32` 17/32 warm).
 
----
+#### sparkDash Prefill (`16K–256K`, `cachedTokens = 1`, `method = server`)
+| Target Length | Official `1150` (Isolated) TPS | Official TTFT | MoonMath `2043` (Warm Prod Ref) TPS | MoonMath TTFT |
+|---:|---:|---:|---:|---:|
+| **16K** | `13,782.83 tok/s` | `1,202.19 ms` | **`13,827.33 tok/s`** | `1,196.46 ms` |
+| **32K** | `14,262.81 tok/s` | `2,315.98 ms` | **`14,409.27 tok/s`** | `2,289.14 ms` |
+| **64K** | **`14,887.35 tok/s`** | `4,421.50 ms` | `13,373.49 tok/s` | `4,923.28 ms` |
+| **128K** | `14,916.17 tok/s` | `8,810.68 ms` | **`15,022.87 tok/s`** | `8,758.59 ms` |
+| **256K** | `14,887.00 tok/s` | `17,655.20 ms` | **`15,055.80 tok/s`** | `17,460.22 ms` |
 
-## 🎯 32c Concurrency Sweet Spot
+#### sparkDash Decode (`Structured / Code / Prose` × `C1–C32`, `maxTokens = 400`, non-thinking, effective `T = 1.0`)
+| Prompt Type | Conc | Official `1150` (Fresh Isolated · C2–C32 Half-Cold)<br>Agg / Mean Per-Stream / Mean TTFT | MoonMath `2043` (Post-Reboot Warm Prod Ref)<br>Agg / Mean Per-Stream / Mean TTFT |
+|---|---:|---:|---:|
+| **Structured** | `C=1` | `173.63` / `173.63 tok/s` · `9.39 ms` | **`174.00`** / `174.00 tok/s` · **`7.22 ms`** |
+| **Structured** | `C=2` | `260.62` / `132.68 tok/s` · `170.40 ms` | **`261.35`** / `131.37 tok/s` · **`16.10 ms`** |
+| **Structured** | `C=4` | `379.21` / `102.00 tok/s` · `156.95 ms` | **`412.67`** / `108.40 tok/s` · **`69.27 ms`** |
+| **Structured** | `C=8` | `506.14` / `68.22 tok/s` · `294.12 ms` | **`647.83`** / `84.80 tok/s` · **`139.31 ms`** |
+| **Structured** | `C=16` | `764.00` / `52.64 tok/s` · `501.19 ms` | **`953.92`** / `66.07 tok/s` · **`288.25 ms`** <sub>(13/16 warm)</sub> |
+| **Structured** | `C=32` | `1,220.11` / `42.70 tok/s` · `800.18 ms` | **`1,483.80`** / `50.99 tok/s` · **`381.44 ms`** |
+| **Code** | `C=1` | `155.09` / `155.09 tok/s` · `148.70 ms` | **`163.75`** / `163.75 tok/s` · **`23.31 ms`** |
+| **Code** | `C=2` | `216.26` / `109.25 tok/s` · `140.74 ms` | `213.45` / `110.53 tok/s` · **`54.66 ms`** |
+| **Code** | `C=4` | `275.47` / `71.81 tok/s` · `208.55 ms` | **`287.49`** / `76.41 tok/s` · **`62.55 ms`** |
+| **Code** | `C=8` | `348.96` / `48.78 tok/s` · `325.89 ms` | **`398.72`** / `54.86 tok/s` · **`90.30 ms`** |
+| **Code** | `C=16` | `470.46` / `34.55 tok/s` · `693.83 ms` | **`522.37`** / `38.47 tok/s` · **`153.63 ms`** |
+| **Code** | `C=32` | `635.72` / `24.50 tok/s` · `1,118.76 ms` | **`793.53`** / `28.20 tok/s` · **`114.53 ms`** |
+| **Prose** | `C=1` | **`87.44`** / `87.44 tok/s` · `9.28 ms` | `84.13` / `84.13 tok/s` · **`7.79 ms`** |
+| **Prose** | `C=2` | **`130.73`** / `67.36 tok/s` · `188.58 ms` | `130.01` / `65.81 tok/s` · **`33.65 ms`** |
+| **Prose** | `C=4` | `178.15` / `46.56 tok/s` · `114.13 ms` | **`191.32`** / `48.01 tok/s` · **`19.32 ms`** |
+| **Prose** | `C=8` | `245.39` / `32.28 tok/s` · `251.08 ms` | **`265.66`** / `34.65 tok/s` · **`86.18 ms`** |
+| **Prose** | `C=16` | `356.77` / `24.09 tok/s` · `451.12 ms` | **`385.54`** / `25.28 tok/s` · **`101.18 ms`** |
+| **Prose** | `C=32` | `487.96` / `16.44 tok/s` · `836.41 ms` | **`500.51`** / `17.13 tok/s` · `1,008.54 ms` <sub>(17/32 warm)</sub> |
 
-Setting `--max-concurrency 32` is about **absorbing bursts without 503 queuing and saturating offline batches**, not running 32 interactive chats at once. Here is where `v2.3.0` sings:
+### 3. Eval v2 (L0–L2) · sparkDash Quality Score · Optional MoonMath Verification
 
-| Concurrency | `local-code` Per-Stream | `project-8k` Per-Stream | Best Use Case |
-| :---: | :---: | :---: |---|
-| **`C = 1`** | `112.4 tok/s` | `99.6 tok/s` | Fastest single stream (~100 tok/s thinking!) |
-| **`C = 2 ~ 4`** | **`59 ~ 80 tok/s`** | **`50 ~ 72 tok/s`** | 🏆 **Interactive Sweet Spot**: 2× aggregate throughput, effortless per-user speed |
-| **`C = 4 ~ 8`** | **`40 ~ 59 tok/s`** | **`36 ~ 50 tok/s`** | 🚀 **Multi-Agent Swarm Sweet Spot**: peak efficiency for parallel coding subagents |
-| **`C = 16 ~ 32`** | `29.0 tok/s` | `18.0 ~ 23.9 tok/s` | 🏭 **Batch / Eval Tier**: hits **`577.2 tok/s`** aggregate for unattended pipelines |
-
-> **What metrics actually matter for daily coding agents?** Ranked by wall-clock impact: ① **32K–128K Prefill + KV Prefix Cache Hit Rate** (governs TTFT on every tool-return turn); ② **`project-8k` & `local-code` at `C=1..4`** (thinking & diff generation speed); ③ **MTP accepted tokens/step**; ④ **Zero-derailment `tool_gate` + 20-way mixed stress stability** (prevents silent mid-run failures).
+| Track / Suite | Verdict | Verified Details |
+|---|---|---|
+| **Eval v2 L0 `smoke`** | **PASS (`0`)** · 10/10 | Vision 3/3; post-reboot Official cold `996.1 ms` → hot `30.3 ms`, MoonMath cold `1,007.3 ms` → hot `30.7 ms` |
+| **Eval v2 L1 `quality`** | **PASS (`0`)** · **0 Single-Round WARN** | **0 cloud calls**: `qeval` **140/150** (`70/75 × 2`, Δ `+0.00%`, `p=1.0`); `GSM8K` **969/1000** (`484+485` vs cloud `973`, Δ `-0.40%`, `p=0.6291`) |
+| **Eval v2 L2 `agent-soak`** | **43/43 Functional PASS** | Thinking tool replay PASS; 12-turn `lateMaxRepetition=0.0`; 32K–600K needle **12/12**; `prefix/leaks=0`; `prefix64k` cold `4,877 ms` → hot **`27.84 ms`** (single-port FEC lane +1 only) |
+| **sparkDash Community (Official)** | **Default-6 `96.8%`** (5/5 exit `0`) | 1,238/1,238 items, 0 err (CI `95.8–97.6%`: QA `100%` / Arith `100%` / GSM8K Plat `100%` / Track `99.5%` / Reason `93.5%` / MMLU-Pro `87.5%`); Engram row hit **`74.65%`**; Prefill 16K–256K `13.78K–14.92K tok/s` |
+| **Optional MoonMath (Phase 2)** | **6/6 Uncensored PASS** · C1 **`78.474 tok/s`** | `hardRefusals=0, softEvasion=0, steeringSidecar=false`; 3-workload C1 geomean **`+3.48%`** vs v2.5 (`zh 63.79` / `local-prose 65.16` / `local-code 116.28`) |
 
 ---
 
 ## 🔥 Six Engineering Decisions That Made It Fly
 
-1. **Single-Core Dual-Mode (`+0.02 GiB` VRAM Saves 250+ GiB Disk & 60s Restarts)**
-   A/B/C controlled testing proved DUO `0.0` is statistically indistinguishable from Official 1214 Cloud and standalone `1214` across `qeval`, `GSM8K`, `needle 600k`, and `tool_gate` — while actually beating standalone `v2.2.0` on `project-8k` Decode. Pairing it with the pure `asyncio` `:8101` proxy (`backlog=256`, replacing Python `ThreadingHTTPServer` which dropped sockets at C32) let us retire both legacy cores and reclaim `1.26 TiB`.
-2. **Root-Causing & Curing GB10 64K UMA Aged-Uptime Decay (`+20.5%` KV, `+9.1%` C1)**
-   Aged vs fresh-reboot telemetry revealed why long uptime hurt throughput: `>=1 MiB` contiguous high-order pages fragmented from `99.9%` down to `80.3–95.2%` (`compact_fail=721`, `allocstall_movable=26792`) and kernel `Slab` grew to `1.67 GiB/node`, shrinking GPU KV by `11.6–20.5%` and dragging down all 10 perf cells by `0.9–9.1%`. **The right cure**: stay on the `64 KiB` kernel (never revert to 4K, and don't install third-party vLLM `nvidia-uvm` DKMS patches for Hyperflare's static allocator), run `drop_caches=3 + compact_memory=1` before every start ([gb10-uma-defrag.sh](tools/system/gb10-uma-defrag.sh)), and persist `vm.min_free_kbytes = 262144` so `kswapd` reclaims smoothly.
-3. **15-Minute Fast Bench + 45-Second 20-Way Mixed Bug-Finder**
-   Distilled 2+ hours of legacy serial benchmarks into a focused 15-minute matrix (`8K/32K/128K` prefill, `project-8k C1/C4/C16/C32`, `local-code C1/C4/C16`, `C=16` parallel `GSM8K`) plus a 20-way concurrent stress probe ([mixed_stress_probe.py](tools/perf/mixed_stress_probe.py)) that simultaneously fires 64K@0.0, 128K@1.0, 12× thinking decode, and 6× forced `ToolChoice::Named` to expose latent concurrency/UMA/RoCE bugs fast.
-4. **Single-Node Weight Storage + Zero-OOM Gigabit Ingest (`1.2 Gbps` / `131.6 MB/s`)**
-   Hyperflare TP4 reads raw HF weights exclusively on Rank 0 during export — peers store zero raw HF weights (saving 1.4+ TiB). Using `POSIX_FADV_DONTNEED` per 16 MiB chunk inside a `2.2 GiB` cgroup pulls 475 GiB at full gigabit speed without budging live `MemAvailable` ([docs/70 §70.8](docs/70-troubleshooting.md)).
-5. **Minimal Patch Discipline ([patches/v2.3/](patches/v2.3/README.md))**
-   Zero patches on `flashinfer@03328b4a` (upstream merged `#455/#456`); only 3 tiny Rust patches on `runtime` (`FLARE_ENGRAM_IO_DEPTH=1024`, `ToolChoice::Named`, 1-line `#884/#826` bridge) and 1 one-line import fix on `recipes` (`candidate_inputs` dropped by `#429`). Strict `tool_gate` passes natively without any `dsml.rs` workaround.
-6. **UMA OOM Prevention Baked Into `systemd`, Not Human Discipline**
-   All 4 ranks run persistent `systemd` user units (`Restart=no`, `TimeoutStopSec=120`, `drain=90s`) guarded by `prod_memguard.sh` (4 GiB soft graceful stop / 2.5 GiB hard `SIGKILL`), with `:8101` bound via `BindsTo=hyperflare-tp4.service`.
+1. **Zero-Patch Upstream Main Convergence + `#1203` Native Rust BPE**
+   `flashinfer@7519e887` and `recipes@a0b713e2` run pure `main` with zero local patches (`#540` SWA32 Warp-9 fix merged; `#547` cleared from quarantine after full 3-round L3); `runtime` carries zero production-line hand-edits and activates `#1203 FastByteLevelBpe` (`0.20 ms` at 32K / `0.80 ms` at 512K, bit-exact), slashing 32K/128K hot TTFT to **`17.50 / 32.12 ms`**.
+2. **Explicit `#1147` `disk 25GiB` + 80 Graphs KV vs Perf Trade-Off (Zero-Re-Export Tuning up to `7.41M – 10M+` KV)**
+   Default `ENGRAM_CACHE_SIZE="25GiB"` promotes `1/2` Engram tables + resident scales into RAM (`24.3 GiB`) alongside 80 speculative graphs, yielding peak throughput and `74.65%` Engram hit rate at **Official `3.80M` / MoonMath `3.59M`** GPU KV (`hostKvPages = 0`). **Need a larger KV pool without re-exporting?** Lower `ENGRAM_CACHE_SIZE` below the `24.3 GiB` threshold in `site/site.env` and restart: `22GiB` reverts to disk row-cache and doubles verified KV from `3.60M` to **`7.41M`** on the same core, while `16GiB`/`8GiB` frees an estimated `~1.16M tok/GiB` into **`~10M+` KV** (or re-export with `14`/`32` graphs + `22GiB` for `10.03M–10.35M` measured). Keep `--memory-limit` at `-8GiB` or wider, never enable `--kv-cache-extend ram` on GB10 UMA, and reboot (`3→2→1→0`) to clear Slab first if aged KV shrinks (see [docs/50 §50.4.1](docs/50-deploy.md)).
+3. **Curing 25h+ Same-Boot Unreclaimable Slab Drift via Orderly Reboot (`3→2→1→0`)**
+   After 25h+ uptime, rank 0 `SUnreclaim` grew to `845 MiB`, pushing KV just under `3.00M`. Instead of relaxing gates, a single orderly reboot (`rank 3 → 2 → 1 → 0`) cleared `365 MiB` of `SUnreclaim` (`→ 480.5 MiB`), restored idle `MemAvailable` to `119.73–120.07 GiB`, and brought GPU KV straight back to **`3.80M / 3.59M`** ([docs/70 §70.10](docs/70-troubleshooting.md)).
+4. **Single-Port `:8100` Prestaged Switching & Strict Per-Weight Cache Isolation**
+   Retired the `:8101` sidecar proxy in favor of native single-port `:8100` switching (`hyperflare_ctl.py`), enforcing `--stage-only --tensor-parallel 4` pre-staging + `--prestaged` boot (eliminating CX7 live-distribution channel collisions), rank-0-first `90s` drain on stop, and separate `100G`/node NVMe prefix caches (`prefix-cache-{official,moonmath}`).
+5. **Safetensors Byte-Range Delta Download (~2.56 GB Instead of 170.55 GB)**
+   Reuses 25 identical shards via read-only symlinks and reconstructs 23 modified MoonMath shards using HTTP `Range` + raw target headers + full-shard SHA256 readback, saving ~98.5% public transfer and ~316 GiB on Node 1 ([docs/45](docs/45-weight-delta-download.md)).
+6. **Fail-Fast & Cold/Hot Cache Discipline Built Into Eval v2 + sparkDash**
+   Eval v2 L1 pairs locally against a frozen official 1214 cloud scoring archive (**0 cloud API cost**), enforces 7/7 zero `clamp_*` deltas and 4-node hardware health diffs, and halts on any hard failure; sparkDash reporting explicitly flags the cold-cache `C/2` half-miss pitfall when comparing fresh vs pre-warmed caches.
 
 ---
 
-## 🚀 Quickstart / AI Pilot Autopilot
+## 🚀 Quickstart / AI Pilot Autopilot (3 Modes)
 
-### Option A: Hand It to Your AI Agent (Recommended)
+### Option A: Hand It to Your AI Agent (Recommended — Pick 1 of 3 Prompts)
 
-Point any coding agent (Claude Code / Codex / Antigravity / …) at this repository and say:
+Point any coding agent (Claude Code / Codex / Antigravity / …) at this repository and copy one of the three prompts below. The agent follows [AI-RUNBOOK.md](AI-RUNBOOK.md) to configure `DEPLOY_MODE`, choose standard vs delta weight prep, drive the 10-stage state machine, and pause at `exit 3` confirmation gates before reboots or firmware flashes:
 
-```text
-Follow AI-RUNBOOK.md to deploy and verify the cluster
-```
-
-The agent drives the 11-stage `tools/pilot/pilot.sh` state machine (site config → preflight → CX7 ring → 64k kernel → firmware → 3-repo build → 16K export → systemd boot → quality gates → soak), automatically pausing at `exit 3` human confirmation gates before destructive or reboot actions.
+1. **Official-only (default baseline)**:
+   ```text
+   Follow AI-RUNBOOK.md to deploy v2.6.0 Official-only (DEPLOY_MODE=official) on my 4 DGX Sparks through Eval v2 verification; ask me before any high-risk step.
+   ```
+2. **Uncensored-only (MoonMath on `:8100`)**:
+   ```text
+   Follow AI-RUNBOOK.md to deploy v2.6.0 Uncensored-only (DEPLOY_MODE=moonmath) on :8100; pull MoonMath 48 shards directly and run L0 + uncensored verification.
+   ```
+3. **Dual-weight (`both` + ~2.56 GB delta download + single-port switching)**:
+   ```text
+   Follow AI-RUNBOOK.md to deploy v2.6.0 Dual-weight (DEPLOY_MODE=both) with default active weight moonmath (or official); after Official 48 shards are on node1, follow docs/45 delta download (~2.56 GB) to build MoonMath, export & prestage both cores, and verify round-trip switching and gates.
+   ```
 
 ### Option B: Three-Command Bare-Metal Start
 
 ```bash
-cp site/site.env.example site/site.env                  # Fill your nodes/IPs/paths (placeholders are refused)
-bash tools/system/gb10-uma-defrag.sh --install-sysctl   # Persist vm.min_free_kbytes=262144 & defrag UMA across 4 nodes
-bash tools/export/build-hyperflare-runtime.sh           # Cluster idle: 3-repo pin + PRs + patches/v2.3 + build + sync
+cp site/site.env.example site/site.env                   # Set DEPLOY_MODE=official|moonmath|both & node details
+bash tools/export/build-hyperflare-runtime.sh            # Cluster idle: 3-repo pin + #1179/#1203 + build + sync
+python3 -B tools/boot/hyperflare_ctl.py status           # Inspect 4-node services / GPU KV / serviceQPs=16
 ```
 
-> **WARMIND-DUO Export Tip**: Pass the local `1214` HF snapshot path directly to `ignition export` with explicit `--repo-id deepseek-ai/DeepSeek-V4.1-Flash-1214` and `--steering-sidecar /path/to/warmind-1214-steering.safetensors`. Launch [tools/boot/uncensored_proxy.py](tools/boot/uncensored_proxy.py) on Rank 0 (`:8101`) and run [tools/perf/mixed_stress_probe.py](tools/perf/mixed_stress_probe.py) for a 45-second full-stack concurrency health check.
+Run offline unit tests for Eval v2, sparkDash, and 3-mode config validation (no cluster needed):
+```bash
+python3 -B -m unittest discover -s tools/eval_v2/tests -v
+python3 -B -m unittest tools/sparkdash/test_sparkdash.py -v
+```
 
 ---
 
-## 🗺️ Nine-Step Replication Roadmap
+## 🗺️ Ten-Step Replication Roadmap
 
-*(Detailed chapter docs are authored in Simplified Chinese with self-contained shell/Python commands.)*
+*(Detailed chapter manuals are authored in Simplified Chinese with self-contained shell/Python commands.)*
 
 | Step | Document | Scope |
 | :---: |---|---|
-| **00** | [docs/00-overview.md](docs/00-overview.md) | Architecture overview, BOM, and directory layout |
+| **00** | [docs/00-overview.md](docs/00-overview.md) | Architecture overview, hardware BOM, 3-mode config & layout |
 | **10** | [docs/10-fabric.md](docs/10-fabric.md) | Switchless 4×200G ConnectX-7 closed-ring cabling, MTU 9000 & RoCE GID checks |
 | **20** | [docs/20-host-platform.md](docs/20-host-platform.md) | `7.0.0-1019-nvidia-64k` kernel, GPU clock cap & 64K UMA anti-fragmentation policy |
-| **30** | [docs/30-upstream-patches.md](docs/30-upstream-patches.md) | 3-repo upstream pinning & `patches/v2.3/` minimal patch breakdown |
-| **40** | [docs/40-build-export.md](docs/40-build-export.md) | `flare` build, 16K closed-ring DUO core export & publisher key sync |
-| **50** | [docs/50-deploy.md](docs/50-deploy.md) | `systemd` + UMA `MemGuard` + 100G/node NVMe cache + `:8101` dual-port launch |
-| **60** | [docs/60-gates.md](docs/60-gates.md) | Quality gates (vs Official 1214 Cloud, `tool_gate`, `eqgate_v2`) & 20-way stress probe |
-| **70** | [docs/70-troubleshooting.md](docs/70-troubleshooting.md) | Field postmortems: single-core dual-mode, 64K UMA cure, CPAMC `auto` pitfall & 32c sweet spot |
+| **30** | [docs/30-upstream-patches.md](docs/30-upstream-patches.md) | Zero-patch `flashinfer`/`recipes` pinning, `#1179/#1203` native BPE & 1-line test patch |
+| **45** | [docs/45-weight-delta-download.md](docs/45-weight-delta-download.md) | **Safetensors Byte-Range Delta Download Guide** (MoonMath ~2.56 GB, ~98.5% saved) |
+| **40** | [docs/40-build-export.md](docs/40-build-export.md) | 16K + 80 speculative graph 3-mode export, `--stage-only --tensor-parallel 4` & SASS audit |
+| **50** | [docs/50-deploy.md](docs/50-deploy.md) | Single-port `:8100` 3-mode switching, `#1147` KV vs perf trade-off, rank-0-first drain & `MemGuard` |
+| **60** | [docs/60-gates.md](docs/60-gates.md) | **Eval v2 (L0–L4 + 62q uncensored) + sparkDash community suite** + warmup pitfall + legacy gates |
+| **70** | [docs/70-troubleshooting.md](docs/70-troubleshooting.md) | Field postmortems (§70.10: `#1147`/`#1178`, 25h+ Slab orderly reboot, Fail-Fast & warmup trap) |
 | **85** | [docs/85-upstream-radar.md](docs/85-upstream-radar.md) | Zero-dependency 3-repo upstream release radar |
 
 Versioning discipline: [docs/80-versioning.md](docs/80-versioning.md); receipt-chain check: `python tools/lib/check-release.py --require-strict`.
@@ -204,8 +237,8 @@ Versioning discipline: [docs/80-versioning.md](docs/80-versioning.md); receipt-c
 
 ## 📦 Boundaries & License
 
-- **Included**: 3-repo build & 16K closed-ring export scripts, `systemd` + `MemGuard` + `:8101` pure `asyncio` uncensored proxy, `gb10-uma-defrag.sh` UMA defrag & sysctl helper, `patches/v2.3/` minimal patches, full eval/gate & 20-way stress suite (`tool_gate.py`, `eqgate_v2.py`, `mixed_stress_probe.py`), upstream radar kit, 12-chapter manual, and strict release receipt chain.
-- **Excluded**: Model weights (Node 1 only), steering sidecar weights (fetch `jcartu/WARMIND-1214-Steering-Sidecar` and verify SHA256), exported `.core` artifacts (re-export per [docs/40](docs/40-build-export.md)), GSM8K dataset (generate in 1 command via [evals/gsm8k_from_hf.py](evals/gsm8k_from_hf.py)).
-- **Hygiene & Privacy**: Every committed file passes `tools/lib/selfcheck.sh` (syntax / LF / secret & host-string denylist) and `check-release.py --require-strict`.
+- **Included**: 3-repo build & 16K+80-graph 3-mode export scripts, single-port dual-weight controller (`hyperflare_ctl.py`, `systemd`, `MemGuard`), 1-line `#[cfg(test)]` patch (`patches/v2.6/`), full **Eval v2 (L0–L4 + frozen cloud scoring archive + 62q uncensored bank)** & **sparkDash benchmark kit**, legacy `tools/gate/` compatibility scripts, upstream radar, 13-chapter manual (including `docs/45` delta download guide), and strict release receipt chain.
+- **Excluded**: Raw model weights (Node 1 only — pull normally or rebuild MoonMath via `docs/45`), exported `.core` artifacts (export per [docs/40](docs/40-build-export.md)), GSM8K raw prompt text (generate in 1 command via [evals/gsm8k_from_hf.py](evals/gsm8k_from_hf.py); frozen cloud baseline omits `http.jsonl` for licensing hygiene).
+- **Hygiene & Privacy**: Every committed file passes `bash tools/lib/selfcheck.sh` (syntax / LF / dual-layer secret & host-string denylist) and `python tools/lib/check-release.py --require-strict`.
 - **Honest Scope**: Verified end-to-end on the source 4×DGX Spark production cluster; not yet independently replicated on a second bare-metal cluster.
-- **License**: MIT (this repo); Apache-2.0 (upstream Hyperflare, distributed as patches); MIT (`qeval` tasks by knapcio).
+- **License**: MIT (this repo); Apache-2.0 (upstream Hyperflare, zero production patches); MIT (`qeval` tasks by knapcio).

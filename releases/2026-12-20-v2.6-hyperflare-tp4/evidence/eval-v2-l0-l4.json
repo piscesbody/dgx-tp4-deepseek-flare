@@ -1,0 +1,43 @@
+{
+  "schema": "dgx-tp4-evidence-v2",
+  "release": "v2.6.0",
+  "sourceRef": "dgx-spark-ops@5106e84 runs/20261220-v26-official-pr1203 (sanitized)",
+  "weight": "official",
+  "coreId": "gb10-tp4-202612191150",
+  "flareSha256": "610445d20485ad7746eb012fc20bb5a36b4e6e03f9d45aaff9c6c5c3da7bfe19",
+  "sampling": { "temperature": 1.0, "top_p": 1.0, "topKSent": false, "clampDelta": 0 },
+  "layers": {
+    "L0_smoke": { "verdict": "PASS", "exitCode": 0, "requests": 10, "wallSeconds": 13.39, "visionCorrect": "3/3" },
+    "L1_quality": {
+      "verdict": "PASS",
+      "exitCode": 0,
+      "requests": 1150,
+      "wallSeconds": 613.89,
+      "cloudCalls": 0,
+      "singleRoundWarnings": 0,
+      "qeval": { "local": 140, "samples": 150, "delta": 0.0, "ci95": [-0.02, 0.02], "pExact": 1.0 },
+      "gsm8k": { "local": 969, "cloud": 973, "samples": 1000, "delta": -0.004, "ci95": [-0.013, 0.004], "pExact": 0.6291 }
+    },
+    "L2_agent_soak": {
+      "verdict": "WARN",
+      "exitCode": 10,
+      "warnReason": "single-port FEC rx_err_lane_3_phy +1 (0 CRC/PCS/link_down)",
+      "requests": 43,
+      "wallSeconds": 279.88,
+      "functionalPassed": 43,
+      "needle12": "12/12",
+      "prefixLeaks": 0,
+      "lateMaxRepetition": 0.0,
+      "prefix64kColdMs": 4877.31,
+      "prefix64kHotMs": 27.84
+    },
+    "L3_perf": {
+      "verdict": "WARN",
+      "exitCode": 10,
+      "warnReason": "single-port FEC rx_err_lane_3_phy +1 (0 perf WARN/FAIL across all 74 metrics)",
+      "requests": 669,
+      "wallSeconds": 2600.45,
+      "baselineArchiveRef": "tools/eval_v2/perf_baselines/v2.6-official-pr1203.json"
+    }
+  }
+}

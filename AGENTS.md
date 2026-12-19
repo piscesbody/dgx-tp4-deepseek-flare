@@ -1,6 +1,6 @@
 # AGENTS.md — agent 入口（dgx-tp4-deepseek-flare）
 
-本仓库是 **4×DGX Spark（GB10）集群上 DeepSeek V4.1 Flash 1017 × Flare TP4 部署的复刻配方库**：从裸机基础环境到模型重导出、服务部署、质量门/性能门验收与版本治理。不包含模型权重与大二进制。
+本仓库是 **4×DGX Spark（GB10）集群上 DeepSeek-V4.1-Flash-1214 × Hyperflare TP4（v2.6.0）部署的复刻配方库**：从裸机基础环境、可选三模式备料（原版 / 无审核 / 双权重差量下载）到 16K 闭环核心导出、单端口 `:8100` 服务部署、Eval v2 / sparkDash 验收与版本治理。不包含模型权重与大二进制。
 
 > **部署任务（无论哪个 agent 工具）**：读 [AI-RUNBOOK.md](AI-RUNBOOK.md) 并只通过 `tools/pilot/pilot.sh` 驱动；退出码 3 = 必须问用户。
 
@@ -13,10 +13,12 @@
 | 内核 64k/固件/GPU 频率 | [`docs/20-host-platform.md`](docs/20-host-platform.md) |
 | 上游源码与补丁线 | [`docs/30-upstream-patches.md`](docs/30-upstream-patches.md) |
 | 构建与模型导出 | [`docs/40-build-export.md`](docs/40-build-export.md) |
-| 部署启动与服务层 | [`docs/50-deploy.md`](docs/50-deploy.md) |
-| 验收（质量门+性能门） | [`docs/60-gates.md`](docs/60-gates.md) |
+| 权重差量下载与字节区间重建 | [`docs/45-weight-delta-download.md`](docs/45-weight-delta-download.md) |
+| 部署启动与服务层（三模式/双权重） | [`docs/50-deploy.md`](docs/50-deploy.md) |
+| 验收（Eval v2 + sparkDash + 传统门） | [`docs/60-gates.md`](docs/60-gates.md) |
 | 不达标排障 | [`docs/70-troubleshooting.md`](docs/70-troubleshooting.md) |
 | 版本管理 main 线 | [`docs/80-versioning.md`](docs/80-versioning.md) |
+| 上游版本雷达巡检 | [`docs/85-upstream-radar.md`](docs/85-upstream-radar.md) |
 | 附录（许可/敏感物/未复验清单） | [`docs/90-appendix.md`](docs/90-appendix.md) |
 
 ## 铁律

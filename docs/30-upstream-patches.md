@@ -1,68 +1,67 @@
-# 30 — 上游三仓源码与站点补丁线（v2.0.0）
+# 30 — 上游三仓源码与极简补丁线（v2.6.0）
 
-> **可信级别**：✅ 源集群 2026-12-08 `upstream-20261208-v2` 生产升级窗口全链实测通过（四机一致二进制 SHA256 `80facb6a…f09406`，7/7 质量门 + 7/7 官方性能格 `stable_gain`）。
+> **可信级别**：✅ 源集群 2026-12-20 `v2.6.0` 官方验收 + Phase 2 双权重转正全链实测通过（四机一致二进制 SHA256 `610445d2…da7bfe19`，`helios frontend::` 131 passed / 0 failed，生产代码 0 行手改，Eval v2 L0–L4 + sparkDash + MoonMath 6/6 全通）。
 
-`v2.0.0` 告别了旧 `v1.x` 的单仓 `spark-local-inference` 形态（旧 `host64`、`site-cx7`、`export-econ` 补丁均已退役并归档至 `patches/legacy-v1/`），切换至 **Hyperflare 三仓架构**：
-
-1. **`NVIDIA/hyperflare-inference`**（Rust 运行时 `flare` / `helios` / `selene` / `ignition`）
-2. **`local-inference-lab/flashinfer`**（SM120/SM121 `b12x` CUDA/CuTe 内核：MLA prefill、NVFP4 decode、DSA、RoCE ring collectives）
-3. **`local-inference-lab/hyperflare-recipes`**（模型准备与 canonical LCM MXFP4 导出编排）
+`v2.6.0` 是 Hyperflare TP4 三仓线的一个关键里程碑：**`flashinfer` 与 `hyperflare-recipes` 彻底回归纯 `main` 零补丁，`hyperflare-inference` 生产代码零行手改**（仅合并 `#1179` 与 `#1203` 两条上游 PR，外加 1 行仅位于 `#[cfg(test)]` 模块内的测试夹具补丁）。历史上 `patches/v2/`、`v2.1/`、`v2.2/` 维护的 Engram、ToolChoice::Named 等站点补丁全部随上游演进退役归档。
 
 ## 30.1 上游三仓身份锚（`config/recipe.env`）
 
-| 仓库 | 固定 SHA（`v2.0.0`） | 关键上游红利 | 本地补丁数 |
+| 仓库 | 固定 SHA（`v2.6.0`） | 关键上游红利与变更 | 本地补丁数 |
 |---|---|---|---|
-| `NVIDIA/hyperflare-inference` | `60f01cb276c7ddaba8087793cd1f1c4dd4b84e6a` | `#851` chained prefill tail、`#849` 1D pool compaction、`#772` page-cache release、`#726` zero-copy overlapped startup、`#844` multi-host watchdog、`#715` packed prefill | **2 件**（`patches/v2/`） |
-| `local-inference-lab/flashinfer` | `36048656e1ba94e32ddc4fb8c7d52a1a678da2e2` | `#175` DeepSeek-V4.1 SM120 register-recycled MLA prefill、`#246` `nvfp4_decode_tc` inline CSF scale decode、`#272` SM120 decode + DSA MultiQuery、`#258` `PipelineTmaAsync` `sync_warp`、`#259` 64-bit MLA split offset、`#261` RoCE spin-barrier `min_compute_sms` | **0 件** |
-| `local-inference-lab/hyperflare-recipes` | `e7b4549d50f5659943984bfd8c52559b7cdeb907` | `#218` canonical LCM MXFP4 布局 + TP4 cross-TP Engram 共享；`CoreStorage.transient(allow_pinned=True)` 已原生合入 | **0 件** |
+| `NVIDIA/hyperflare-inference` | `e6ec8ebc0601c218cd01148a430903c5cbec4835`<br>+ PR `#1179` (`591046ec`)<br>+ PR `#1203` (`0d739477`) | • `#1147`：退役 `hybrid`，整表晋升统一收敛至 `--embedding-table-storage disk --embedding-table-cache-size 25GiB --embedding-table-resident-scales`<br>• `#1178`：退役 `--mtp-adaptive-verification-alpha`（内部默认 `1.0`）<br>• `#1179`：修复异句柄模板复用（解锁 `recipes#284`）<br>• **`#1203`：`FastByteLevelBpe` 原生 Rust BPE**（32K `106×`、512K `609×`，32K 热首字降至 **`17.50 ms`**） | **生产 0 行**；仅 1 行 `#[cfg(test)]` 补丁（`patches/v2.6/`） |
+| `local-inference-lab/flashinfer` | `7519e8872c8bf9796de335adfd1726b14957f63d`（纯 `main`） | • **`#540` 已合入**：修复 SWA32 空闲 Warp 9 误等 `swa_empty_bar` 导致的 mbarrier 相位绕回死锁隐患<br>• **`#547` 已合入（`147bb8a5`）并正式解除隔离**：v2.6 原生 3 轮 L3 实测 `Code C4 = 239.933 tok/s`（历史最高）、`Project C16 = 409.745 tok/s`（`+8.26% vs v2.4.1`）<br>• `#558` 等 SM121 内核优化 | **0 件** |
+| `local-inference-lab/hyperflare-recipes` | `a0b713e2b6d3b7fd2722a8f819a484b7393e9b82`（纯 `main`） | • `#283 / #483 / #478 / #486` 解锁 TP4 RoCE 行分片导出<br>• `#284` 分层编译、`#455`、`#459` `RoceOneshotMhcPostYNorm`（47 张图全覆盖）与 `#969` PDL 边（66,560 条）全部随主线齐备 | **0 件** |
 
-## 30.2 仅保留的 2 件站点 Rust 补丁（`patches/v2/`）
+## 30.2 唯一 1 行测试补丁说明（`patches/v2.6/`）
 
-相比 `v1.x` 需要维护 6 件跨仓补丁，`v2.0.0` 只需对 `NVIDIA/hyperflare-inference` 应用 **2 件清晰隔离的 Rust 补丁**（SHA256 见 `patches/v2/README.md`）：
+详见 [`patches/v2.6/README.md`](../patches/v2.6/README.md)：
+- **`patches/v2.6/01-pr1203-cfg-test-fast-bpe.patch`**（仅改 `helios/src/frontend/mod.rs` 内 `#[cfg(test)] mod tests` 中的 1 个结构体初始化字面量，补 1 行 `fast_bpe: None,`）。
+- **为什么需要**：上游 `main`（`e6ec8ebc`）合入了 `#1242` 前缀缓存测试夹具，在干净 `cherry-pick` `#1203`（`0d739477`）后，**生产二进制 `cargo build --release --bin flare` 无需任何修改即可零错通过**；只有执行 `cargo test --lib -- frontend::` 时该测试夹具少填了新增的 `fast_bpe` 字段。补上这 1 行后，`frontend::` 全套单元测试 **131 passed, 0 failed, 1 ignored**。
+- **退役条件**：待上游 `NVIDIA/hyperflare-inference` 正式合并 `#1203` 后，直接删去该 1 行测试补丁并随主线前进。
 
-### 补丁 1：`patches/v2/01-engram-zero-alloc-prio-gate.patch`
-- **触及文件**：`helios/src/engram.rs`、`helios/src/engram/cache.rs`、`helios/src/engram/reader.rs`、`helios/src/server/inference.rs`
-- **核心优化**：
-  - 消除热路径 `RowCache` 探测时的堆分配（zero-alloc 并行探测）；
-  - 引入 Layer-1 `PriorityGate` 优先门控，避免后台预热请求阻塞关键首层 decode 读盘；
-  - 支持通过环境变量 `FLARE_ENGRAM_IO_DEPTH=1024`、`FLARE_ENGRAM_IO_WAIT_MIN=8`、`FLARE_ENGRAM_IO_COOP=1`、`FLARE_ENGRAM_PRIORITY_GATE=1`、`FLARE_ENGRAM_WARM_BATCH=2048`、`FLARE_ENGRAM_WARM_LANES=1` 精细调优 `io_uring` 并发深度与预热 lane。
+### `#1203` `FastByteLevelBpe` 离线 bit-exact 实测基准（GB10 真机）
 
-### 补丁 2：`patches/v2/02-tool-choice-named.patch`
-- **触及文件**：`helios/src/server/request.rs`
-- **核心修复**：
-  - 修复 OpenAI 兼容 API 中 `tool_choice: {"type": "function", "function": {"name": "..."}}`（`ToolChoice::Named`）的请求解析与强制路由，确保 `tools/gate/tool_gate.py` 中 `mode_named` 场景严格 100% 通过。
+对与导出核心内嵌 `frontend.tokenizer` 逐字节一致的 6,367,257 B `tokenizer.json` 运行 `cargo bench --bench fast_bpe`（全程 bit-exact 断言通过）：
 
-## 30.3 一键三仓拉取、打补丁与构建
+| 输入类型与长度 | 旧 Rust/HF 分词 | `#1203 FastByteLevelBpe` | 加速比 |
+|---|---:|---:|---:|
+| Structured 32K | `21.45 ms` | **`0.20 ms`** | **106.0×**（602 MiB/s） |
+| Structured 128K | `118.45 ms` | **`0.81 ms`** | **146.6×** |
+| Structured 512K | `488.76 ms` | **`0.80 ms`** | **609.0×**（2,425 MiB/s） |
+| 高熵随机 32K | `62.48 ms` | **`0.54 ms`** | **116.3×** |
+| 高熵随机 512K | `1,054.23 ms` | **`1.66 ms`** | **636.3×** |
 
-停服状态下（确保 `MemAvailable >= 30 GiB`）在 node1 执行：
+在线端到端实证：node1 loopback `/tokenize`（32,690 tok）降至 `2.59–2.88 ms`，正式 Eval v2 L3 `prefix32768/hotTtftMs` 从无 `#1203` 时的 `34.67 ms` 骤降至 **`17.50 ms`**（**-49.5%**）。
+
+## 30.3 一键三仓拉取、合入 PR 与构建
+
+停服状态下（确保四机 `MemAvailable >= 30 GiB`）在 `node1` 执行：
 
 ```bash
 source tools/lib/site.sh
 bash tools/export/build-hyperflare-runtime.sh
 ```
 
-脚本自动完成四步：
-1. 将三仓克隆并 `checkout --detach` 至 `config/recipe.env` 固定的 `v2.0.0` SHA；
-2. 幂等校验并应用 `patches/v2/01-*.patch` 与 `02-*.patch`；
-3. 以 `cargo build --release --locked --jobs 2 -p flare-cli` 编译 `flare`（约 2 分钟），落盘至 `$TP4F_V2_ROOT/bin/flare`；
-4. 在 `$TP4F_V2_ROOT/src/recipes` 执行 `uv sync` 并自动同步二进制与导出环境到 `node2..node4`。
+脚本自动完成：
+1. 克隆三仓并 `checkout --detach` 至 `config/recipe.env` 锚定的 `v2.6.0` 提交；
+2. 在 `runtime` 上依次拉取并 `cherry-pick` `#1179` 与 `#1203` 固定提交，幂等应用 `patches/v2.6/01-pr1203-cfg-test-fast-bpe.patch`；
+3. 以 `cargo build --release --locked --jobs 2 -p flare-cli` 编译 `flare`（约 2–3 分钟），落盘至 `$TP4F_V2_ROOT/bin/flare`（可选执行 `cargo test --release --manifest-path helios/Cargo.toml --features server --lib -- frontend::` 验 131 passed）；
+4. 在 `$TP4F_V2_ROOT/src/recipes` 执行 `uv sync`（注意上游已无 `uv.lock`，勿传 `--frozen`），并通过 QSFP 同步二进制与导出环境到 `node2..node4`（同步前先清理旧 `.venv` 绝对路径引用，确保四机一致）。
 
-> **对齐原则**：复刻集群自建二进制的 SHA256 受工具链/路径影响，不要求与源集群参考锚 `80facb6a…f09406` 逐字节相等，只需四节点内部一致并通过 [docs/60](60-gates.md) 全套质量门。
+> **对齐原则**：复刻集群自建 `flare` 的 SHA256 受工具链路径影响，不要求与源集群 `610445d2…` 逐字节相等，只需四节点内部逐字节一致并通过 [docs/60](60-gates.md) Eval v2 验收。
 
-## 30.4 上游前进时的升级代价判断与 Rebase 规则
-
-建议接入 [docs/85 — 上游版本雷达](85-upstream-radar.md) 自动监控三仓更新。当决定升级上游时，按改动范围严格区分升级代价：
+## 30.4 上游前进与升级代价矩阵
 
 | 改动落在哪里 | 升级代价 | 是否重导出核心 |
 |---|---|---|
-| 仅 `hyperflare-inference` 的 `helios/`、`flare-cli/`、`selene/`（核心格式未变） | 重编 `flare` 二进制（~2 分钟）+ 同步四机 + 重启 | **不需要**（tier B） |
-| `flashinfer/` 或 `hyperflare-recipes/`（含打包进核心的 CUDA/CuTe cubin 或权重布局） | 重导出 16K 核心（~24 分钟） | **必须重导出**（tier C） |
-| `hyperflare-inference` 的 `ignition/` 或 `core/` 格式变更 | 重编 `flare` + 重导出 16K 核心 | **两者皆需**（tier C） |
+| 仅 `hyperflare-inference` 的 `helios/`、`flare-cli/`、`selene/`（核心格式未变，如合并 `#1203`） | 重编 `flare`（~2 分钟）+ 同步四机 + 停服重载 | **不需要**（tier B） |
+| `flashinfer/` 或 `hyperflare-recipes/`（含打包进核心的 CUDA/CuTe cubin 或图布局） | 重导出 16K + 80 图核心（热 `b12x` 缓存约 28–31 分钟）+ 预分发验签 + SASS 审计 | **必须重导出**（tier C） |
+| `hyperflare-inference` 的 `ignition/` 或核心序列化格式变更 | 重编 `flare` + 重导出核心 | **两者皆需**（tier C） |
 
-Rebase 本地两件补丁时：
-- 先检查 `git log <old>..HEAD -- helios/src/server/request.rs` 确认 `ToolChoice::Named` 是否已被上游原生合入；若已合入则直接退役 `02-*.patch`；
-- 对 `01-*.patch` 若遇到 `engram.rs` / `reader.rs` 上下文冲突，手工解决后必须复跑 `eqgate_v2`、Engram 命中率与 `tool_gate.py`。
+**上游避坑红线**（来自源集群多轮实测）：
+- 切勿盲目拉取未过审的 OPEN PR（如仍处 `CHANGES_REQUESTED` 的 `runtime#1164` DSML `ToolChoice::Named` 等；正式工具调用优先使用 `auto / none`）；
+- 每次升级 `flashinfer` / `recipes` 导出新核心后，务必对四秩导出产物执行 cubin SASS 审计（核验 `#540` SWA32 Warp 9 分流），不可跳过。
 
 ---
 
-下一章：[docs/40 — 构建与 16K 闭环核心导出](40-build-export.md)。
+下一章：[docs/40 — 16K 闭环 + 80 张投机图核心导出](40-build-export.md)（双权重差量备料见 [docs/45](45-weight-delta-download.md)）。

@@ -1,10 +1,10 @@
 {
-  "version": "v2.3.0",
-  "releasedAt": "2026-12-15T20:28:00+08:00",
+  "version": "v2.6.0",
+  "releasedAt": "2026-12-20T05:39:05+08:00",
   "status": "FROZEN (tier C)",
-  "receipt": "releases/2026-12-15-v2.3-warmind-duo/receipt.json",
-  "previous": "releases/2026-12-15-v2.2-deepseek-v41-1214/receipt.json",
-  "tag": "v2.3.0",
-  "summaryZh": "DeepSeek-V4.1-Flash-1214 WARMIND-DUO 单核双模定版：单核心同时服务 :8100（默认原版 0.0）与 :8101（纯 asyncio 无审 1.0 透明反代，C32 突发 32/32 3.52s PASS），跨 scale 前缀缓存严格隔离；结合启动前 4 节点 UMA drop_caches+compact_memory 与 vm.min_free_kbytes=262144，GPU KV 冲至 10.03M（现役 9.89M）、project-8k C1=99.6 / C4=199.4 / C32=577.2 tok/s 反超独立原版，20 路混合暗病压测 20/20 PASS，对齐最新官方 1214 云端基线。",
-  "summaryEn": "DeepSeek-V4.1-Flash-1214 WARMIND-DUO single-core dual-mode release: serves official 0.0 on :8100 and seamless asyncio uncensored 1.0 proxy on :8101 (C32 burst 32/32 in 3.52s) with strict Blake2b cross-scale prefix-cache isolation; pre-start 4-node UMA drop_caches+compact_memory and vm.min_free_kbytes=262144 push GPU KV to 10.03M (9.89M live) and project-8k to C1=99.6 / C4=199.4 / C32=577.2 tok/s, 20-way mixed stress probe 20/20 PASS, aligned with fresh official 1214 cloud anchor."
+  "receipt": "releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json",
+  "previous": "releases/2026-12-15-v2.3-warmind-duo/receipt.json",
+  "tag": "v2.6.0",
+  "summaryZh": "Hyperflare v2.6.0 TP4 三仓主线收敛定版：flashinfer@7519e887（#540 合入、#547 解除隔离）与 recipes@a0b713e2 纯 main 零补丁，runtime@e6ec8ebc + #1179 + #1203 原生 Rust BPE 生产代码 0 行手改；#1147 统一 disk 25GiB + resident scales，16K 闭环 + 80 张投机图，单端口 :8100 支持三模式（仅原版 official / 仅无审核 moonmath / 双权重 both + Safetensors 差量重建仅拉 ~2.56 GB）；Eval v2 L0–L4 全绿（L1 qeval 140/150、GSM8K 969/1000 0 单轮 WARN；冷 Prefill 11.4K/13.9K/13.9K；32K/128K 热首字 17.50/32.12 ms；project-8k C1–C32 103.6/206.0/409.7/609.4 tok/s），sparkDash 默认六项 96.8%，MoonMath 6/6 无审且 C1 几何均速 78.474 tok/s。",
+  "summaryEn": "Hyperflare v2.6.0 TP4 upstream-converged release: zero-patch main for flashinfer@7519e887 (#540 merged, #547 cleared from quarantine) and recipes@a0b713e2, zero production-line patches on runtime@e6ec8ebc + #1179 + #1203 native Rust FastByteLevelBpe; unified #1147 disk 25GiB + resident scales, 16K closed-ring + 80 speculative graphs, single-port :8100 supporting three deployment modes (official / optional moonmath / both with ~2.56 GB Safetensors delta download); Eval v2 L0–L4 verified (L1 qeval 140/150, GSM8K 969/1000 with 0 single-round WARN; cold prefill 11.4K/13.9K/13.9K tok/s; 32K/128K hot TTFT 17.50/32.12 ms; project-8k C1–C32 103.6/206.0/409.7/609.4 tok/s), sparkDash Default-6 96.8%, MoonMath 6/6 uncensored & C1 geomean 78.474 tok/s."
 }
