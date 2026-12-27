@@ -1,0 +1,43 @@
+{
+  "schema": "dgx-tp4-evidence/v2.7",
+  "source": "Sanitized 4-node 2G full-capacity prefix-cache bulk eviction stress test verifying #1233 + #1503 fix for #1232 (2026-12-27)",
+  "verdict": "PASS",
+  "targetFix": "NVIDIA/hyperflare-inference #1232 via #1503 (replicated size & O(N^2) fix) + #1233 (MAINTENANCE_IN_FLIGHT = shard::BACKLOG / 2 = 32)",
+  "config": {
+    "prefixCacheDiskLimit": "2G",
+    "prefixCacheMemory": 0,
+    "shardBacklog": 64,
+    "maintenanceInFlightCap": 32,
+    "ranks": 4
+  },
+  "observed": {
+    "peakFillPct": 100.0,
+    "peakBytes": 2147475456,
+    "peakRecords": 1257,
+    "peakCkptFiles": 1246,
+    "peakCkptMultipleOfBacklog": 19.6,
+    "turnoverMultiple": 7.6,
+    "totalWrittenMiB": 15565.0,
+    "evictedRecords": 5291,
+    "evictedMultipleOfBacklog": 82.7,
+    "maxBurstUnlinksIn250ms": 231,
+    "maxBurstMultipleOfBacklog": 3.61,
+    "retryBudgetBackoffs": 3561,
+    "retrySucceeded": 2151,
+    "retryAbandoned": 0,
+    "concurrentNvmeFetch": {
+      "streams": 24,
+      "fetchedMiB": 570.68,
+      "reusedTokens": 498651,
+      "exactChecksumMatch": "24/24"
+    },
+    "totalRequests": 3538,
+    "requestBreakdown": "3434 + 104",
+    "hostCacheStoreSubmitErrors": 0,
+    "shardedDisconnectOrPoison": 0,
+    "dataCorruption": 0,
+    "serviceCrashes": 0,
+    "hardwareErrors": 0
+  },
+  "conclusion": "#1232 multi-host disk prefix-cache overflow crash is root-caused and verified fixed; safe to restore unified 100G disk prefix cache on both Official and MOSS."
+}

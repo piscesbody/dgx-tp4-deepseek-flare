@@ -6,8 +6,8 @@
     cfg = load_site()                   # 校验失败抛 SiteConfigError(码 2)
 
 校验规则与 site.sh 完全一致：必填键、CHANGEME/尖括号占位符、RFC5737 文档地址。
-导出与 bash 侧相同的规范化键（字典形态，键不含 TP4F_ 前缀），并支持 v2.6 双权重
-（official / moonmath）、可选 QSFP 跳板路由、sparkDash 与 sparktop 站点端点。
+导出与 bash 侧相同的规范化键（字典形态，键不含 TP4F_ 前缀），并支持 v2.7 双权重
+（official / moss）、94820e10 多机加密握手密钥路径、可选 QSFP 跳板路由、sparkDash 与 sparktop 站点端点。
 """
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ REQUIRED = [
     "NODE_WORKROOT",
     "GSM8K_DATA",
 ]
-PRODUCTION_WEIGHTS = ("official", "moonmath")
-DEPLOY_MODES = ("official", "moonmath", "both")
+PRODUCTION_WEIGHTS = ("official", "moss")
+DEPLOY_MODES = ("official", "moss", "both")
 SSH_OPTS = [
     "-T",
     "-o",
@@ -119,25 +119,33 @@ def load_site(site_env: str | None = None) -> dict:
         active_weight = raw.get("ACTIVE_WEIGHT") or "official"
         if active_weight != "official":
             raise SiteConfigError(f"DEPLOY_MODE=official 不允许 ACTIVE_WEIGHT={active_weight}")
-    elif deploy_mode == "moonmath":
-        enabled_weights = ("moonmath",)
-        active_weight = raw.get("ACTIVE_WEIGHT") or "moonmath"
-        if active_weight != "moonmath":
-            raise SiteConfigError(f"DEPLOY_MODE=moonmath 不允许 ACTIVE_WEIGHT={active_weight}")
+    elif deploy_mode == "moss":
+        enabled_weights = ("moss",)
+        active_weight = raw.get("ACTIVE_WEIGHT") or "moss"
+        if active_weight != "moss":
+            raise SiteConfigError(f"DEPLOY_MODE=moss 不允许 ACTIVE_WEIGHT={active_weight}")
     else:
         enabled_weights = PRODUCTION_WEIGHTS
         active_weight = raw.get("ACTIVE_WEIGHT") or "official"
         if active_weight not in PRODUCTION_WEIGHTS:
             raise SiteConfigError(f"ACTIVE_WEIGHT 仅支持 {PRODUCTION_WEIGHTS}，收到：{active_weight}")
 
-    moonmath_model_dir = raw.get("MOONMATH_MODEL_DIR") or (raw["CHECKPOINT_DIR"] if deploy_mode == "moonmath" else "")
+    moss_model_dir = raw.get("MOSS_MODEL_DIR") or (raw["CHECKPOINT_DIR"] if deploy_mode == "moss" else "")
 
     workroot = raw["NODE_WORKROOT"]
     v2_root = raw.get("V2_ROOT") or f"{workroot}/hyperflare-v2"
     prefix_official = raw.get("PREFIX_CACHE_OFFICIAL") or f"{v2_root}/prefix-cache-official"
-    prefix_moonmath = raw.get("PREFIX_CACHE_MOONMATH") or f"{v2_root}/prefix-cache-moonmath"
-    prefix_by_weight = {"official": prefix_official, "moonmath": prefix_moonmath}
+    prefix_moss = raw.get("PREFIX_CACHE_MOSS") or f"{v2_root}/prefix-cache-moss"
+    prefix_by_weight = {"official": prefix_official, "moss": prefix_moss}
     prefix_dir = raw.get("PREFIX_CACHE_DIR") or prefix_by_weight[active_weight]
+
+    raw_rv_token = raw.get("RENDEZVOUS_TOKEN_FILE", "")
+    if raw_rv_token.lower() == "none":
+        rendezvous_token_file = ""
+    elif raw_rv_token:
+        rendezvous_token_file = raw_rv_token
+    else:
+        rendezvous_token_file = f"{v2_root}/config/rendezvous.key"
 
     api_port = int(raw.get("API_PORT", "8100"))
     cfg = {
@@ -154,15 +162,16 @@ def load_site(site_env: str | None = None) -> dict:
         "enabled_weights": enabled_weights,
         "active_weight": active_weight,
         "official_core_name": raw.get("OFFICIAL_CORE_NAME", ""),
-        "moonmath_core_name": raw.get("MOONMATH_CORE_NAME", ""),
+        "moss_core_name": raw.get("MOSS_CORE_NAME", ""),
         "official_model_dir": raw.get("OFFICIAL_MODEL_DIR") or raw["CHECKPOINT_DIR"],
-        "moonmath_model_dir": moonmath_model_dir,
+        "moss_model_dir": moss_model_dir,
         "prefix_cache_official": prefix_official,
-        "prefix_cache_moonmath": prefix_moonmath,
+        "prefix_cache_moss": prefix_moss,
         "prefix_cache_by_weight": prefix_by_weight,
         "prefix_cache_dir": prefix_dir,
         "prefix_cache_limit": raw.get("PREFIX_CACHE_LIMIT", "100G"),
         "prefix_cache_drain": raw.get("PREFIX_CACHE_DRAIN", "90s"),
+        "rendezvous_token_file": rendezvous_token_file,
         "engram_cache_size": raw.get("ENGRAM_CACHE_SIZE", "25GiB"),
         "memory_limit": raw.get("MEMORY_LIMIT", "-10GiB"),
         "core_name": raw.get("CORE_NAME", ""),

@@ -1,20 +1,20 @@
 # 90 — 附录：许可 / 敏感物 / 未复验清单
 
-> 可信级别：✅ 许可与敏感物清单逐项核过（2026-12-20 `v2.6.0` 复核）；⚠️ 未复验清单随设备窗口动态更新。
+> 可信级别：✅ 许可与敏感物清单逐项核过（2026-12-27 `v2.7.0` 复核）；⚠️ 未复验清单随设备窗口动态更新。
 
 ## A. 第三方许可与数据合规清单
 
 | 组件 | 许可 | 形态 | 核查 |
 |---|---|---|---|
-| 上游 `NVIDIA/hyperflare-inference` | Apache-2.0 | 上游仓库；`v2.6.0` 生产代码 0 行手改，仅 `patches/v2.6/` 1 行 `#[cfg(test)]` 补丁 | ✅ 源快照 LICENSE 亲读 |
-| 上游 `local-inference-lab/flashinfer` & `hyperflare-recipes` | Apache-2.0 系（随上游） | 纯 `main` 零补丁，git commit pin 引用，不 vendored | ✅ |
+| 上游 `NVIDIA/hyperflare-inference` | Apache-2.0 | 上游仓库；`v2.7.0` 生产代码 0 行站点魔改，`patches/v2.7/` 仅存 `#1233` 叠加 `#1503` 的 2 处邻接并集参考 diff | ✅ 源快照 LICENSE 亲读 |
+| 上游 `local-inference-lab/flashinfer` & `hyperflare-recipes` | Apache-2.0 系（随上游） | 固定 `main` + 公开 PR 栈（含 `flashinfer#794` 必带救火 PR），git commit pin 引用，不 vendored | ✅ |
 | `qeval` 75 题库 | MIT（knapcio, 2026） | vendored 于 `tools/gate/qeval_tasks.py` 与 `tools/eval_v2/fixtures/qeval_tasks.py`，带许可头 | ✅ LICENSE 亲读 |
 | Eval v2 冻结官方 1214 云质量评分归档 | 本站测量产物（非原题再分发） | `tools/eval_v2/baselines/official-1214-hf24-t1/`（**刻意剔除含 GSM8K 原题文本的 `http.jsonl`**，仅保留 6 份评分/哈希文件与 `SHA256SUMS`） | ✅ 合规剔除原题文本 |
 | Eval v2 无审 62 题集 / `golden` / `canary` / `eqgate` 题集 | 本站自建 | `tools/eval_v2/uncensored.json`、`evals/` | ✅ |
 | 官方基线三件套（legacy） | 本站实测产物 | `tools/gate/baseline/`（对官方 API 的测量结果，非官方内容再分发） | ✅ |
 | GSM8K 原始测试集 | 微软研究许可（再分发受限） | **不入库不分发**；由 `evals/gsm8k_from_hf.py` 一键自转并核对 SHA256 `3730d312…` | ✅ 决策记录在案 |
 | `DeepSeek-V4.1-Flash-1214` 官方权重 | 归属 DeepSeek（你方自行获取并守约） | 不入库不分发 | ✅ |
-| `MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored`（可选无审核权重） | 归属原发布者（你方按需自选并守约） | 不入库不分发；双权重模式可按 `docs/45` 差量重建 | ✅ |
+| `MOSS-AI/DeepSeek-V4.1-Flash-1214-Uncensored`（现役可选无审核权重） | 归属原发布者（你方按需自选并守约） | 不入库不分发；双权重模式可按 `docs/45` 差量重建（公网总计仅 `9.170 GB`）；接棒已退役的 MoonMath | ✅ |
 | 本仓库自身 | MIT | LICENSE | ✅ |
 
 ## B. 敏感物与开源前剔除政策
@@ -76,8 +76,8 @@
 |---|---|
 | 10 环网 | 20261015-order9-gid-guard、20261023-flare-hardware-mesh（G1） |
 | 20 底座 | 20261102-kernel64k-window、20261022-october-update-firmware-headless |
-| 30 补丁线 | 20261220-v26-official-pr1203（`#1179` + `#1203` + 1 行 `#[cfg(test)]` 补丁、`#547` 解除隔离） |
-| 40 导出 / 45 差量下载 | 20261216-model-download-guide（Safetensors Range 重建）、20261220-v26-phase2-promote（16K+80 图 + `--stage-only --tensor-parallel 4` + SASS 审计） |
-| 50 部署 | 20261220-v26-phase2-promote（`#1147` `disk 25GiB`、单端口 `:8100` 双权重往返、有序重启清 Slab） |
-| 60 验收 | 20261220-v26-official-pr1203（Eval v2 L0–L4 全 74 项 + sparkDash 5/5 阶段）、20261220-v26-phase2-promote（MoonMath L0/无审/C1） |
-| 70 排障 | 历代 v1–v2.6 实测避坑归因台账（含 `#1147`/`#1178`/Slab 重启/sparkDash 半冷预热陷阱） |
+| 30 补丁线 | 20261227-v27-phase1-official（三仓推进、`#1503/#1233` 2 处邻接并集、`#1292/#1504/#1203` 零补丁、`flashinfer#745/#746/#794`、`recipes#743/#756`） |
+| 40 导出 / 45 差量下载 | 20261223-v26-moss-deploy（MOSS 48 片差量重建 `9.170 GB`）、20261227-v27-phase1-official & phase2-promote（16K+80 图热导 + 4/4 双读 SASS 审计） |
+| 50 部署 | 20261227-v27-prefix-overflow-stress（`2G` 盘缓 `7.60×` 换血压测 PASS）、20261227-v27-phase2-promote & phase2-reboot（`94820e10` 加密握手、双核往返、冷启 `5.02M` KV） |
+| 60 验收 | 20261227-v27-phase1-official（Eval v2 L0–L4 全 74 项 + 32K 热首字 RCA + sparkDash `97.4%`）、20261227-v27-phase2-promote & reboot（MOSS 9/9 无审、C1 `79.04`、L0 `cache_salt` 修复） |
+| 70 排障 | 历代 v1–v2.7 实测避坑归因台账（含 `7.0.0-1024/1025` 禁升、`flashinfer#784/#794`、`#1232/#1233/#1503`、`#1287/#1292`、加密握手与 L0 `cache_salt`） |

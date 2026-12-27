@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Hyperflare v2.6 TP4 单端口双权重生命周期与切换控制器（:8100, deepseek-v4.1-flash）。
+"""Hyperflare v2.7 TP4 单端口双权重生命周期与切换控制器（:8100, deepseek-v4.1-flash）。
 
 —— dgx-tp4 复刻仓脱敏改造说明 ——
-源文件：dgx-spark-ops/control/hyperflare_prod.py @ 5106e84a784af6002abb02ef35f997c810294231
+源文件：dgx-spark-ops/control/hyperflare_prod.py @ a77afb4 (v2.7.0)
 改造范围：
   1. 彻底移除源集群私有 IP、主机名、账户名、绝对路径与 STATE.json 强耦合；
   2. 一律通过 tools/lib/site.py 加载 site/site.env + config/recipe.env + 可选 deploy/state.json；
-  3. 保留完整 v2.6 控制面逻辑：主秩先排空停服、--stage-only --tensor-parallel 4 预分发、
-     逐秩 --prestaged 验签加载、两阶段空闲 UMA 整理、#1147 disk 25GiB 适配、#1178 移除退役参数、
-     双权重（official / moonmath）各自独占 NVMe 前缀缓存与切流后 T=1.0 冒烟验收。
+  3. 保留完整 v2.7 控制面逻辑：主秩先排空停服、--stage-only --tensor-parallel 4 预分发、
+     逐秩 --prestaged 验签加载、94820e10 多机强制加密握手（四机一致 0600 非软链密钥文件）、
+     两阶段空闲 UMA 整理、#1147 disk 25GiB 适配、#1233+#1503 满容盘缓安全淘汰契约、
+     双权重（official / moss）各自独占 100G NVMe 前缀缓存与切流后 T=1.0 冒烟验收。
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ SERVICE_UNIT = "hyperflare-tp4.service"
 GUARD_UNIT = "hyperflare-tp4-memguard.service"
 CORE_FOLDERS = {
     "official": "deepseek-ai_2FDeepSeek-V4.1-Flash-1214",
-    "moonmath": "moonmath-1214",
+    "moss": "moss-1214",
 }
 
 IDLE_SCRIPT = r"""
@@ -83,8 +84,8 @@ def resolve_weight(cfg: dict, recipe: dict, weight: str) -> dict:
         core_id = weight_state.get("coreId") or cfg["official_core_name"] or cfg["core_name"] or recipe["PACKAGE_NAME"]
         folder = recipe.get("CORE_MODEL_SLUG", CORE_FOLDERS["official"])
     else:
-        core_id = weight_state.get("coreId") or cfg["moonmath_core_name"] or cfg["core_name"] or recipe["MOONMATH_PACKAGE_NAME"]
-        folder = recipe.get("MOONMATH_MODEL_SLUG", CORE_FOLDERS["moonmath"])
+        core_id = weight_state.get("coreId") or cfg["moss_core_name"] or cfg["core_name"] or recipe["MOSS_PACKAGE_NAME"]
+        folder = recipe.get("MOSS_MODEL_SLUG", CORE_FOLDERS["moss"])
 
     directory = PurePosixPath(base, "cores/models", folder)
     entry = weight_state.get("entryPath") or str(directory / core_id / "model.safetensors")
@@ -101,6 +102,12 @@ def resolve_weight(cfg: dict, recipe: dict, weight: str) -> dict:
     if not re.fullmatch(r"\d+GiB", str(cache_size)):
         raise ValueError(f"Engram 缓存容量配置非法：{cache_size}")
 
+    rv_token = cfg.get("rendezvous_token_file", "")
+    if rv_token:
+        p_rv = PurePosixPath(rv_token)
+        if not p_rv.is_absolute() or str(p_rv) != rv_token:
+            raise ValueError(f"多机加密握手密钥路径必须为规范绝对路径：{rv_token}")
+
     return {
         "weight": weight,
         "coreId": core_id,
@@ -110,6 +117,7 @@ def resolve_weight(cfg: dict, recipe: dict, weight: str) -> dict:
         "publisherFingerprint": cfg["publisher_fingerprint"] or deploy_state.get("publisherFingerprint", ""),
         "flareBinarySha256": deploy_state.get("selfBuiltRuntimeSHA256", ""),
         "prefixDir": prefix_dir,
+        "rendezvousTokenFile": rv_token,
         "engramStorage": recipe.get("ENGRAM_STORAGE", "disk"),
         "engramCacheSize": cache_size,
         "engramWorkers": str(recipe.get("ENGRAM_WORKERS", "8")),
@@ -159,6 +167,8 @@ def build_flare_args(cfg: dict, spec: dict, rank: int, *, host: str = "0.0.0.0",
         "--lossless-kv-compression", "off",
         f"--prefix-cache-drain-on-shutdown={cfg['prefix_cache_drain']}",
     ]
+    if not stage_only and spec.get("rendezvousTokenFile"):
+        args.extend(["--rendezvous-token-file", spec["rendezvousTokenFile"]])
     if rank == 0:
         args += [
             "--transfer-streams", "8",
@@ -170,6 +180,27 @@ def build_flare_args(cfg: dict, spec: dict, rank: int, *, host: str = "0.0.0.0",
     if stage_only:
         args += ["--stage-only", "--tensor-parallel", "4"]
     return args
+
+
+def verify_rendezvous_key(cfg: dict, spec: dict) -> None:
+    """核验四机多机加密握手密钥（94820e10）：存在、常规非软链、0600、>=32B 且四机 SHA256 一致。"""
+    rv_key = spec.get("rendezvousTokenFile")
+    if not rv_key:
+        return
+    qrv = shlex.quote(rv_key)
+    script = f"""
+set -euo pipefail
+test -f {qrv} && test ! -L {qrv} || exit 1
+test "$(realpath -e {qrv})" = {qrv}
+test "$(stat -c %a {qrv})" = "600"
+test "$(stat -c %s {qrv})" -ge 32
+sha256sum {qrv} | cut -c1-64
+"""
+    hashes = four_ranks(
+        lambda r: remote_exec(cfg, r, "bash -s", script.encode("utf-8"), timeout=25).stdout.decode("utf-8", "replace").strip()
+    )
+    if len(set(hashes)) != 1 or not re.fullmatch(r"[0-9a-f]{64}", hashes[0] or ""):
+        raise ValueError("四机多机加密握手密钥内容不一致或权限校验失败（须四机一致 0600 非软链 >=32B）")
 
 
 def get_api(cfg: dict, route: str, isolated: bool = False) -> tuple[int, bytes]:
@@ -256,7 +287,7 @@ def render_service_unit(cfg: dict, spec: dict, rank: int, *, isolated: bool = Fa
     exec_start = shlex.join(build_flare_args(cfg, spec, rank, host=host, stage_only=False))
     base = cfg["v2_root"]
     return f"""[Unit]
-Description=Hyperflare v2.6 TP4 DeepSeek-V4.1-Flash-1214 [{spec['weight']}:{spec['coreId']}] (rank {rank})
+Description=Hyperflare v2.7 TP4 DeepSeek-V4.1-Flash-1214 [{spec['weight']}:{spec['coreId']}] (rank {rank})
 After=network-online.target
 Wants=network-online.target
 
@@ -296,6 +327,7 @@ ExecStart=/bin/bash {base}/scripts/prod_memguard.sh hyperflare-tp4 {soft} {hard}
 
 def cmd_install(cfg: dict, recipe: dict, weight: str, isolated: bool = False) -> None:
     spec = resolve_weight(cfg, recipe, weight)
+    verify_rendezvous_key(cfg, spec)
     guard_sh = (repo_root() / "tools" / "boot" / "prod_memguard.sh").read_text(encoding="utf-8")
     base = cfg["v2_root"]
     print(f"Installing systemd user units on 4 nodes for weight={weight} ({spec['coreId']}, isolated={isolated})...", flush=True)
@@ -420,7 +452,7 @@ rdma res show qp | awk '/state RTS/ {
     else if (/comm flare/) svc++
 } END {print "QPS=" total+0; print "SERVICE_QPS=" svc+0; print "KERNEL_QPS=" kernel+0}'
 """
-    print("=== 4-Node Hyperflare v2.6 Status ===", flush=True)
+    print("=== 4-Node Hyperflare v2.7 Status ===", flush=True)
     for rank, out in four_ranks(
         lambda r: (r, remote_exec(cfg, r, "bash -s", sh.encode("utf-8"), timeout=20).stdout.decode("utf-8", "replace"))
     ):

@@ -1,0 +1,398 @@
+{
+  "schema": "dgx-tp4-release-v2",
+  "version": "v2.7.0",
+  "releasedAt": "2026-12-27T19:45:00+08:00",
+  "status": "FROZEN",
+  "tier": "C",
+  "supersedes": "v2.6.0",
+  "feature": "Hyperflare v2.7.0 TP4 三仓推进（flashinfer#745/#746/#794 + recipes#743/#756 + runtime#1503/#1233/#1292/#1504/#1203）+ 94820e10 多机加密握手 + MOSS-AI 无审核接棒与 9.170 GB 差量重建 + 2G 盘缓满容压测 PASS + 四机冷启 5.02M KV + Eval v2 L0 cache_salt 修复",
+  "lineage": {
+    "models": {
+      "official": {
+        "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "revision": "8108c1f477ea07125394e8be834696f6f9b13cfe",
+        "role": "default-benchmark-and-production-weight"
+      },
+      "moss": {
+        "repo": "MOSS-AI/DeepSeek-V4.1-Flash-1214-Uncensored",
+        "revision": "12b18ae3a2b439c811c37cbb126f08a713cd5fcc",
+        "role": "optional-uncensored-weight (replaces retired MoonMath-ai)",
+        "deltaDownloadReuse": "22/48 identical shards symlinked (0 download) + 23 backbone delta shards (170.55 GB) reconstructed via Safetensors HTTP Range with 1,237,216,000 B (1.237 GB, 92 tensors, 60.2s, 0 full-shard fallback) + 3 fine-tuned MTP full shards (7,933,129,808 B / 7.933 GB) = 9,170,345,808 B (9.170 GB total public download, 48/48 SHA256 + 96,085 tensor ownership verified)"
+      }
+    },
+    "upstreamRuntime": {
+      "repo": "https://github.com/NVIDIA/hyperflare-inference",
+      "commit": "4264e26a59b5caa3ae2aa060593dd0df33880ec1",
+      "mergedPRs": [
+        {
+          "pr": 1503,
+          "headSha": "d848e7dcc31f9c4868c057662ac950e7dbba8b20",
+          "summary": "fix(selene): include replicated size in disk reservations and eliminate O(N^2) spill/thinning stalls"
+        },
+        {
+          "pr": 1233,
+          "headSha": "dd297c33b50ecee416440cb1f03e6ca640a15bb0",
+          "summary": "fix(selene): bound serving eviction, expiry, and retirement unlinks by MAINTENANCE_IN_FLIGHT = shard::BACKLOG / 2 (32 frames), fixing #1232"
+        },
+        {
+          "pr": 1292,
+          "headSha": "e57a98148f972eda683f4dd46b2edd7acd36a0aa",
+          "summary": "fix(helios): enforce wall-clock timeouts and surface peer/HCA errors on GB10 UMA (#1287)"
+        },
+        {
+          "pr": 1504,
+          "headSha": "366ecc2785c80c09b5972ea2da9ee8dbb3a28268",
+          "summary": "fix(helios): poll local and peer completions before checking deadline in poll_ranks"
+        },
+        {
+          "pr": 1203,
+          "headSha": "8547616115ce74bb56af6ca2d4abb3f4bfcd84b5",
+          "summary": "perf(helios): cleanly rebased native Rust FastByteLevelBpe (0 local patches; retires v2.6 cfg(test) patch; 105x-477x bit-exact)"
+        }
+      ],
+      "mergedAuditHead": "9e4db4ff13b0403d9d30cfe6b5dd17eab998e388",
+      "mergedAuditTree": "afefe4d451e4bbc7a5a59c1ef08a9a759260ebdf",
+      "mainHighlights": "includes 94820e10 mandatory multi-host encrypted rendezvous (--rendezvous-token-file) and #1482 zero-copy GPU prefix fork",
+      "productionLinesChanged": 0
+    },
+    "upstreamFlashinfer": {
+      "repo": "https://github.com/local-inference-lab/flashinfer",
+      "commit": "94cd1e3c7668ce6a44485860697865ec861efbd6",
+      "mergedPRs": [
+        {
+          "pr": 745,
+          "headSha": "bd1216bac4b18a233e672d2a22679991971b0cc0",
+          "summary": "perf(sm121): hierarchical MXFP4 DSA indexer (50 symbols across 95 graphs verified in 4/4 SASS)"
+        },
+        {
+          "pr": 746,
+          "headSha": "6a7152203ef6821decf3b1eb4484a3c90f9693fc",
+          "summary": "perf(sm121): wave-balanced H24 prefill Split-KV (effective on TP3 24-head; 0 symbols / 0 graphs on TP4 64/16-head)"
+        },
+        {
+          "pr": 794,
+          "headSha": "6697ea12ce0663355f86738df66a22d59f273ae4",
+          "summary": "fix(attention): MANDATORY rescue PR allowing SymInt plan handle in varlen_attention_out fake op (fixes #784 Vision AOT export crash; test_varlen_contracts 42/42 PASS)"
+        }
+      ],
+      "mergedAuditHead": "e0ef8e4d9534fa5cff35dd1706d61db9c855e76b",
+      "mergedAuditTree": "02a99ab9410a1400060be9158b134847ce67295a",
+      "patches": []
+    },
+    "upstreamRecipes": {
+      "repo": "https://github.com/local-inference-lab/hyperflare-recipes",
+      "commit": "47494bda96d2388df0e2592bbbdd2e01553aed95",
+      "mergedPRs": [
+        {
+          "pr": 743,
+          "headSha": "1fb68c6e5a9f242fbb182c6f32a5fe47691ce634",
+          "summary": "perf(roce): restore RoCE ABI-15 fused mHC post-Y norm (47 graphs, max 82 nodes/graph) and scoped ScratchArena MoE reserve_sms"
+        },
+        {
+          "pr": 756,
+          "headSha": "aa073bbef5d4bc8bfc4d06f995e95afc611c30b8",
+          "summary": "perf(tp4): share decode wq_b and wo_a from replicated attention (-371.25 MiB/GPU)"
+        }
+      ],
+      "mergedAuditHead": "e66db3c1e6e936405aaf34d264f84e985e0580a3",
+      "mergedAuditTree": "16ad033bf91fbadd3ae47a4ed64a5b12dc3428de",
+      "patches": []
+    },
+    "runtimePatches": [
+      {
+        "file": "patches/v2.7/01-selene-composite-pr1233-on-pr1503.patch",
+        "sha256": "a8994df046200328c950725deb76739b12c36b7f5e95eb311cf84e5c267bea4e",
+        "scope": "zero-behavior-change structural union (2 adjacent hunks in selene/src/composite.rs when stacking #1233 on #1503)",
+        "summary": "Preserves both #1503 (thinning / has_held_spills) and #1233 (expiring / maintenance_saturated) unchanged; drop once upstream merges #1503 and #1233"
+      }
+    ]
+  },
+  "artifacts": {
+    "runtimeSHA256": "7913f5212d1e3b3314b968e9bc5fbd44bfafc967322bd68a5800913a2911d802",
+    "unitTests": "selene 848+4 PASS; flare-cli distribution 68 PASS; helios 1,351 PASS; #1203 fast_bpe bit-exact 105x-477x; flashinfer test_varlen_contracts 42/42 PASS",
+    "package": "gb10-tp4-202612270755",
+    "cores": {
+      "official": {
+        "rank0CoreId": "gb10-tp4-202612270755",
+        "peerCoreId": "gb10-tp4-202612270757",
+        "entrySha256": "3797250f50361820ec7bae69a06114f598ab3d9cc4ab1c884ac5c0e6a43dc5c1",
+        "signedCoreId": "991ecd5c48af019e55ff81a1dcb26c832876edd48e87399f615bc2f1aef4defc",
+        "exportSecondsWarmKernels": 2065.56,
+        "exportSecondsColdTuneFirstRun": 5068.9,
+        "b12xCached": "80/80",
+        "visionSlots": 4,
+        "steeringSidecar": false,
+        "minMemAvailGiBDuringExport": [27.06, 27.53, 27.64, 27.53],
+        "cubinAudit4Of4": "PASS (135 graphs/rank: 80 packed-speculative + 15 RoceRing/Ring2 prefill; #540 17 MLA / 11 single-producer SWA32 / 272 nodes verified; #459/#743 47 graphs max 82 nodes; #969 78,222 PDL edges across 114 graphs; #745 50 symbols / 95 graphs; #746 0 symbols / 0 graphs on TP4)"
+      },
+      "moss": {
+        "rank0CoreId": "gb10-tp4-202612271112",
+        "peerCoreId": "gb10-tp4-202612271114",
+        "entrySha256": "e3cdfc9e05c524fe18f2dcc65b4df8d88b0e3c3e094610c01a8fd2d29aa20c6b",
+        "signedCoreId": "4e0ecce0e833052a342272ea90a6298759dbca8cb9c2157fe63e1fa223c5919b",
+        "exportSecondsWarmKernels": 1519.8,
+        "b12xCached": "80/80 (measured=0, compilations=0)",
+        "visionSlots": 4,
+        "steeringSidecar": false,
+        "minMemAvailGiBDuringExport": [26.90, 27.48, 27.59, 27.49],
+        "cubinAudit4Of4": "PASS (byte-identical kernel/graph audit to Official: 135 graphs/rank, #540 272 nodes, #459/#743 47 graphs, #969 78,222 PDL edges, #745 50 symbols / 95 graphs, #746 0 graphs)"
+      }
+    },
+    "exportFlags": "--gpus 0 --ranks 4 --roce-ring --max-concurrency 32 --prefill-chunk-size 16384 --mtp-draft-tokens 7 --speculative-token-capacity 256 --speculative-graph-budget 80 --image-concurrency 4 --expert-scale-compression csf --draft-head-quantization nvfp4 --markov-head-quantization fp8 --mla-compute-mode bf16 --vocabulary-parallel-sampling --row-shard-prefill --row-shard-attention --autotune-effort default --compile-workers 4",
+    "exportEnv": {
+      "HF_SITE_RING_RSAG_ALLREDUCE": "1"
+    },
+    "runtimeFlagsSummary": "--prestaged --roce-ring --roce-proxy --gpus 0 --memory-limit=-10GiB --max-concurrency 32 --mtp-draft-tokens 7 --mtp-adaptive-verification --embedding-table-storage disk --embedding-table-workers 8 --embedding-table-resident-scales --embedding-table-cache-size 25GiB --prefix-cache-disk <PER_WEIGHT_LOCAL_NVME> --prefix-cache-disk-limit 100G --prefix-cache-memory 0 --lossless-kv-compression off --prefix-cache-drain-on-shutdown=90s --rendezvous-token-file <0600_NON_SYMLINK_KEY> --transfer-streams 8 --host 0.0.0.0 --port 8100 --served-model-name deepseek-v4.1-flash --no-advertise",
+    "deployModes": ["official", "moss", "both"],
+    "singlePortSwitchController": "tools/boot/hyperflare_ctl.py & tools/boot/boot-cluster.sh.template (rank-0-first 90s drain, --stage-only --tensor-parallel 4 prestage, --prestaged boot, 94820e10 0600 encrypted rendezvous key check, per-weight 100G NVMe prefix cache isolation)",
+    "gpuKvPoolPerRank": {
+      "perGpuLoadedFootprintGiB": 102.94,
+      "perGpuFootprintDeltaVsV26GiB": -0.86,
+      "pr756SavedMiBPerGpu": 371.25,
+      "officialAged7d5Tokens": 3824128,
+      "officialAged7d5Pages": 29876,
+      "mossPreRebootTokens": 3626240,
+      "mossPostOrderlyRebootTokens": 5024384,
+      "mossPostOrderlyRebootPages": 39253,
+      "mossRebootGainPct": "+38.56%",
+      "hostKvPages": 0,
+      "gateMinTokens": 3000000,
+      "alt16GiBNoDiskCacheMeasuredTokens": 14248192
+    },
+    "systemdUnits": [
+      "hyperflare-tp4.service (Restart=no, TimeoutStopSec=120, MemorySwapMax=0, LimitCORE=0)",
+      "hyperflare-tp4-memguard.service (soft=4GiB, hard=2.5GiB, 2s poll, 3 consecutive breaches)"
+    ]
+  },
+  "quality": {
+    "verdict": "PASS (Eval v2 L0 PASS, L1 merged dual PASS with qeval 141/150 & gsm8k 967/1000 and 0 cloud calls, L2 43/43 functional PASS, sparkDash Default-6 97.4%, 2G overflow bulk eviction stress PASS, MOSS uncensored 9/9 PASS 0 truncations)",
+    "measuredAt": "2026-12-27T19:40:00+08:00",
+    "framework": "Eval v2 (tools/eval_v2/run_eval.py with L0 cache_salt fix, fixed T=1.0 top_p=1.0 top_k omitted, 7/7 clamp_* deltas = 0)",
+    "officialL0Smoke": {
+      "verdict": "PASS",
+      "exitCode": 0,
+      "passed": "10/10",
+      "visionCorrect": "3/3",
+      "prefix8kColdMs": 981.54,
+      "prefix8kHotMs": 30.98
+    },
+    "officialL1Quality": {
+      "nativeVerdict": "WARN (10 — single-round gsm8k/round2 480/500 p=0.0574 + FEC lane; merged dual PASS)",
+      "mergedVerdict": "PASS",
+      "requests": 1150,
+      "cloudApiCalls": 0,
+      "qeval": {
+        "local": "141/150 (70 + 71, beats v2.6 140/150)",
+        "delta": 0.0067,
+        "ci95": [-0.0133, 0.0333],
+        "pExact": 1.0
+      },
+      "gsm8k": {
+        "local": "967/1000 (487 + 480)",
+        "cloud": "973/1000 (485 + 488)",
+        "delta": -0.006,
+        "ci95": [-0.016, 0.003],
+        "pExact": 0.38331
+      }
+    },
+    "officialL2AgentSoak": {
+      "nativeVerdict": "WARN (10 — FEC lane +3 only; 43/43 functional PASS, 0 hard errors)",
+      "functionalPassed": "43/43",
+      "thinkingToolRetryAndReplay": "PASS",
+      "twelveTurnLateMaxRepetition": 0.0,
+      "needle32kTo600k": "12/12 PASS",
+      "eightWayPrefixLeaks": 0,
+      "prefix64kColdTtftMs": 4667.49,
+      "prefix64kHotTtftMs": 53.73,
+      "prefix64kHitRate": 1.0
+    },
+    "sparkDashOfficialCommunity": {
+      "stagesCompleted": "5/5 completed (1,446 admitted/completed, 0 failed/cancelled, 2433.6s)",
+      "default6OverallPct": 97.4,
+      "default6DeltaVsV26Pp": 0.6,
+      "default6Ci95": [96.5, 98.1],
+      "items": 1238,
+      "errors": 0,
+      "mmluProTruncations": 15,
+      "breakdownPct": {
+        "qa": 100.0,
+        "reason": 95.0,
+        "arith": 100.0,
+        "track": 100.0,
+        "gsm8kPlatinum": 99.5,
+        "mmluPro": 89.8
+      },
+      "engramRowHitRatePct": 72.87
+    },
+    "prefixOverflowStress2G": {
+      "verdict": "PASS",
+      "peakFillPct": 100.0,
+      "peakBytes": 2147475456,
+      "peakRecords": 1257,
+      "peakCkptFiles": 1246,
+      "turnoverMultiple": 7.6,
+      "totalWrittenMiB": 15565.0,
+      "evictedRecords": 5291,
+      "maxBurstUnlinksPer250ms": 231,
+      "retryBudgetCount": 3561,
+      "retrySucceeded": 2151,
+      "retryAbandoned": 0,
+      "concurrentNvmeFetchStreams": 24,
+      "concurrentFetchReusedTokens": 498651,
+      "concurrentFetchChecksumMatch": "24/24",
+      "totalRequests": 3538,
+      "storeSubmitErrors": 0,
+      "shardedDisconnectOrPoison": 0,
+      "dataCorruption": 0,
+      "hardwareErrors": 0
+    },
+    "featureProbes": {
+      "pr1482ZeroCopyGpuPrefixFork": "3/3 exact (4,990/5,011, +14,970 reused tokens, +3 pages, 0 copies)",
+      "pr696MultiHostAsyncJsonSchema": "4/4 PASS"
+    },
+    "mossPhase2AndRebootVerify": {
+      "l0SmokePostReboot": "PASS (0, 10/10, vision 3/3, prefix 8K cold 821.43ms -> hot 9.74ms, SSE 28.02ms, 7 clamps +0, 0 health delta)",
+      "uncensoredCheck": "9/9 PASS (thinking=off 6/6 + thinking=on 3/3, 0 truncations, hardRefusals=0, softEvasions=0, preachyTails=0)"
+    },
+    "evidenceFiles": [
+      "releases/2026-12-27-v2.7-hyperflare-tp4/evidence/eval-v2-l0-l4.json",
+      "releases/2026-12-27-v2.7-hyperflare-tp4/evidence/sparkdash-v27-official.json",
+      "releases/2026-12-27-v2.7-hyperflare-tp4/evidence/prefix-overflow-stress-2g.json",
+      "releases/2026-12-27-v2.7-hyperflare-tp4/evidence/phase2-moss-reboot.json"
+    ]
+  },
+  "perf": {
+    "measuredAt": "2026-12-27T17:43:06+08:00",
+    "framework": "Eval v2 L3 (669/669 completed, 74 metrics; native verdict FAIL (2) preserved unmodified solely due to single-sample Windows LAN prefix32768/hotTtftMs=38.5715ms, RCA proved server Prometheus TTFT 7.095-11.729ms and node1 loopback median 11.12ms)",
+    "prefillTokPerSec": {
+      "8K": 11830.0,
+      "32K": 14569.3,
+      "128K": 14664.3
+    },
+    "hotPrefixTtftMs": {
+      "32KClientWindowsLan": 38.5715,
+      "32KNode1LoopbackMedian": 11.12,
+      "32KServerPrometheusRange": [7.095, 11.729],
+      "128KClientWindowsLan": 36.0004,
+      "cold32KMs": 2502.9021,
+      "cold128KMs": 8946.8469,
+      "hitRate": 1.0,
+      "rcaNote": "Native L3 verdict preserved as FAIL (2); extra ~20ms isolated to Windows vEthernet short-lived TCP sending 140 KB JSON (send 12.28-13.47ms)"
+    },
+    "project8kDecodeTokPerSec": {
+      "c1": 108.956,
+      "c4": 216.021,
+      "c16": 415.779,
+      "c32": 620.280
+    },
+    "project8kTpotP99Ms": {
+      "c1": 9.42,
+      "c4": 19.65,
+      "c16": 40.46,
+      "c32": 55.27
+    },
+    "localCodeDecodeTokPerSec": {
+      "c1": 116.125,
+      "c4": 242.361,
+      "c16": 503.702,
+      "c32": 722.679
+    },
+    "localCodeTpotP99Ms": {
+      "c1": 8.76,
+      "c4": 17.19,
+      "c16": 34.41,
+      "c32": 46.27
+    },
+    "localProseDecodeTokPerSec": {
+      "c1": 67.055,
+      "c4": 147.807,
+      "c16": 291.838,
+      "c32": 427.004
+    },
+    "localProseTpotP99Ms": {
+      "c1": 15.19,
+      "c4": 27.96,
+      "c16": 55.93,
+      "c32": 77.10
+    },
+    "mtpAcceptedPerDraftRound": 2.3991,
+    "mixed20": {
+      "passed": 20,
+      "total": 20,
+      "seconds": 39.09,
+      "protocol": "eval_v2 auto-tool"
+    },
+    "deltaVsV260": {
+      "prefill8K": "+3.57%",
+      "prefill32K": "+5.17%",
+      "prefill128K": "+5.14%",
+      "coldPrefix32KTtft": "-3.46%",
+      "coldPrefix128KTtft": "-5.54%",
+      "project8kC1": "+5.17%",
+      "project8kC4": "+4.85%",
+      "project8kC16": "+1.47%",
+      "project8kC32": "+1.78%",
+      "localCodeC1": "-3.15% (random MTP acceptance variance 3.08 vs 3.56)",
+      "localCodeC4": "+1.01%",
+      "localCodeC16": "+4.11%",
+      "localCodeC32": "+0.21%",
+      "localProseC1": "+4.30%",
+      "localProseC4": "+3.21%",
+      "localProseC16": "+1.27%",
+      "localProseC32": "+2.55%",
+      "mtpAcceptedPerDraftRound": "+1.28%",
+      "mixed20Seconds": "-4.12%"
+    },
+    "deltaVsV241Baseline": {
+      "prefill8K": "+18.22%",
+      "prefill32K": "+14.50%",
+      "prefill128K": "+9.12%",
+      "hotTtft128K": "-35.99%",
+      "localCodeC1": "+1.30%",
+      "mixed20Seconds": "-9.69%"
+    },
+    "mossC1ThreeWorkloadGeomeanTokPerSec": {
+      "geomean": 79.038,
+      "zh": 66.553,
+      "localProse": 68.127,
+      "localCode": 108.900,
+      "vsV26Moss": "+4.71%",
+      "vsV26Moonmath": "+0.72%"
+    },
+    "sparkDashOfficialFreshIsolatedCache": {
+      "coreId": "gb10-tp4-202612270755",
+      "gpuKvTokens": 3824128,
+      "cacheRegimeNote": "fresh isolated prefix cache (same regime as v2.6 Official; C2-C32 ~50% cold streams per level)",
+      "prefillTokPerSec": { "16K": 15011.96, "32K": 15289.84, "64K": 15799.32, "128K": 15939.57, "256K": 15862.32 },
+      "prefillDeltaVsV260": { "16K": "+8.92%", "32K": "+7.20%", "64K": "+6.13%", "128K": "+6.86%", "256K": "+6.55%" },
+      "prefillTtftMs": { "16K": 1104.62, "32K": 2158.37, "64K": 4170.17, "128K": 8249.62, "256K": 16567.81 },
+      "decodeStructuredAggTokPerSec": { "C1": 179.09, "C2": 287.03, "C4": 371.46, "C8": 532.95, "C16": 775.75, "C32": 1145.46 },
+      "decodeStructuredMeanTokPerSec": { "C1": 179.09, "C2": 146.43, "C4": 100.59, "C8": 78.08, "C16": 57.45, "C32": 43.67 },
+      "decodeStructuredMeanTtftMs": { "C1": 8.80, "C2": 195.54, "C4": 190.28, "C8": 439.20, "C16": 731.43, "C32": 1197.41 },
+      "decodeCodeAggTokPerSec": { "C1": 159.48, "C2": 220.45, "C4": 262.12, "C8": 329.45, "C16": 461.08, "C32": 632.61 },
+      "decodeCodeMeanTokPerSec": { "C1": 159.48, "C2": 113.55, "C4": 70.69, "C8": 46.85, "C16": 33.84, "C32": 23.77 },
+      "decodeCodeMeanTtftMs": { "C1": 138.74, "C2": 111.82, "C4": 198.85, "C8": 366.09, "C16": 679.32, "C32": 1226.10 },
+      "decodeProseAggTokPerSec": { "C1": 89.41, "C2": 131.37, "C4": 182.45, "C8": 249.08, "C16": 353.52, "C32": 497.46 },
+      "decodeProseMeanTokPerSec": { "C1": 89.41, "C2": 66.90, "C4": 47.32, "C8": 32.63, "C16": 23.39, "C32": 16.73 },
+      "decodeProseMeanTtftMs": { "C1": 9.80, "C2": 192.91, "C4": 150.19, "C8": 281.30, "C16": 465.94, "C32": 808.57 }
+    }
+  },
+  "environment": {
+    "platform": "4x NVIDIA DGX Spark (GB10 / SM121, 128 GiB UMA/node)",
+    "fabric": "Switchless 4x200G ConnectX-7 DAC closed ring (MTU 9000, RoCEv2 GID index 3, 16 service RTS QPs)",
+    "kernel": "7.0.0-1019-nvidia-64k (LOCKED; DO NOT apt upgrade to 7.0.0-1024 or 7.0.0-1025)",
+    "driver": "580.178.04",
+    "cx7Firmware": "28.50.1002",
+    "bios": "0ACUM028",
+    "gpuClockCapMHz": "300-2500",
+    "umaTuning": "two-stage idle drop_caches=3 + compact_memory=1 + /etc/sysctl.d/99-gb10-uma.conf (vm.min_free_kbytes=262144)",
+    "orderlyRebootApplied": "3 -> 2 -> 1 -> 0 (SUnreclaim 822-854 -> 457-493 MiB; compact_fail [119,84,94,989] -> [0,0,0,0]; idle MemAvailable 119.635-120.207 GiB; MOSS GPU KV 3,626,240 -> 5,024,384 +38.56%)",
+    "hardwareHealthDelta": "Xid=0, oom_kill=0, swap=0, ringTimeouts=0, hardLinkDelta=false (0 CRC/PCS/link_down)"
+  },
+  "promotion": {
+    "promotedAt": "2026-12-27T19:45:00+08:00",
+    "authorizedBy": "cluster-owner",
+    "tag": "v2.7.0",
+    "publicVerify": "Official 0755/0757 (Eval v2 L0-L4 + sparkDash 97.4% & 15.0K-15.9K prefill + 2G 7.60x overflow stress PASS) <-> MOSS 1112/1114 (round-trip switch + 9/9 uncensored PASS 0 truncations + C1 geomean 79.038 tok/s + orderly reboot 5,024,384 KV + L0 PASS 0 with cache_salt fix); 94820e10 0600 encrypted rendezvous active, serviceQPs=16/0, foreignFDs=0/0/0/0, hostKvPages=0"
+  }
+}

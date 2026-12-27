@@ -1,7 +1,7 @@
 """L0。固定题面、工具参数和程序生成的 RGB 测试色块，推理仅在本地站点端口。
 
-来源：dgx-spark-ops/bench/eval_v2/suites/smoke.py @ 5106e84a784af6002abb02ef35f997c810294231
-脱敏改造：纯协议与题面套件，零逻辑变更。
+来源：dgx-spark-ops/bench/eval_v2/suites/smoke.py @ a77afb4 (v2.7.0)
+脱敏改造：同步 L0 cache_trial() 独占 cache_salt 修复（防止冷启重载持久化盘缓导致 prefix-cold cached=1 假阳性），其余题面与协议零变更。
 """
 import base64
 import json
@@ -76,7 +76,9 @@ def vision(api, doc, disabled):
 
 def cache_trial(api, doc, name, prompt, expected, minimum=0, target=None):
     results = []
-    salt = digest(f"eval_v2/{doc['tag']}/{doc['startedAt']}/{name}/{digest(prompt)}") if target else None
+    # L0/L2/L3 所有冷热对均有相同的聊天模板。每个冷热对独占一个原生缓存空间，
+    # 避免持久化盘缓中的单 token 公共前缀检查点污染冷测；普通对话与解码不传 salt，冷命中仍须逐 token 为零。
+    salt = digest(f"eval_v2/{doc['tag']}/{doc['startedAt']}/{name}/{digest(prompt)}")
     for phase in ("cold", "hot"):
         r = api.chat(name + "-" + phase, user(prompt), 64, stream=True, seed=43, cache_salt=salt)
         results.append(r)

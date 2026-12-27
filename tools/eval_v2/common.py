@@ -1,7 +1,7 @@
 """报告、三态裁决和只写一次的产物。仅依赖 Python 标准库。
 
-来源：dgx-spark-ops/bench/eval_v2/common.py @ 5106e84a784af6002abb02ef35f997c810294231
-脱敏改造：FIXTURES/BASELINES 指向本仓 tools/eval_v2/{fixtures,perf_baselines}，原三态裁决与口径未动。
+来源：dgx-spark-ops/bench/eval_v2/common.py @ a77afb4 (v2.7.0)
+脱敏改造：FIXTURES/BASELINES 指向本仓 tools/eval_v2/{fixtures,perf_baselines}，支持现役 official/moss 及历史归档权重，原三态裁决与口径未动。
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FIXTURES = HERE / "fixtures"
 BASELINES = HERE / "perf_baselines"
-WEIGHTS = ("official", "ressl", "moonmath")
+WEIGHTS = ("official", "moss", "ressl", "moonmath")
 MODEL = "deepseek-v4.1-flash"
 SAMPLING = {"temperature": 1.0, "top_p": 1.0}
 EXIT = {"PASS": 0, "WARN": 10, "FAIL": 2}

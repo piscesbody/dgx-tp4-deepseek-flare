@@ -2,25 +2,29 @@
   "cluster_profile": {
     "hardware": "4x NVIDIA DGX Spark (GB10, SM121, 48 SMs/GPU, 128 GiB UMA/node)",
     "fabric": "Switchless 4x200G ConnectX-7 DAC single-ring (no switch, MTU 9000, RoCEv2 GID 3)",
-    "model": "Dual-weight single-port :8100 (deepseek-v4.1-flash): Official deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) + MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored (436dfd65, 23 delta shards + 25 shared symlinks)",
-    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 80 speculative graphs, #1147 disk 25GiB Engram (1/2 tables RAM + resident scales + 8 workers), #1203 native FastByteLevelBpe, GPU KV 3.80M (Official) / 3.59M (MoonMath) with hostKvPages=0 + 100G/node per-weight NVMe disk prefix cache (drain=90s), MTP drafts=7 adaptive verification",
+    "host_platform_lock": "Kernel 7.0.0-1019-nvidia-64k + Driver 580.178.04 + CX7 28.50.1002 (DO NOT apt upgrade to 7.0.0-1024/1025)",
+    "model": "Dual-weight single-port :8100 (deepseek-v4.1-flash): Official deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4) + MOSS-AI/DeepSeek-V4.1-Flash-1214-Uncensored (12b18ae3, 22 shared symlinks + 23 backbone delta 1.237 GB + 3 fine-tuned MTP 7.933 GB = 9.170 GB total)",
+    "serving_shape": "TP4 closed-ring 16K chunk (--roce-ring --roce-proxy), 80 speculative graphs, 94820e10 encrypted rendezvous (--rendezvous-token-file 0600 non-symlink), #1147 disk 25GiB Engram (1/2 tables RAM + resident scales + 8 workers), #1203 native FastByteLevelBpe, #1233+#1503 bounded prefix-cache eviction (2G 7.60x / 5,291-eviction stress PASS), GPU KV 3.82M aged (Official) / 5.02M cold-reboot (MOSS) with hostKvPages=0 + 100G/node per-weight NVMe disk prefix cache (drain=90s), MTP drafts=7 adaptive verification",
     "site_patches_to_watch": [
-      "helios/src/frontend/mod.rs (1-line #[cfg(test)] fast_bpe: None fixture patch for #1203+#1242; 0 production lines changed; drop once #1203 merges upstream)"
+      "selene/src/composite.rs (zero-behavior-change structural union for #1233 on #1503; drop once upstream merges #1503/#1233)",
+      "flashinfer#794 (mandatory rescue PR fixing #784 Vision AOT varlen_attention_out SymInt crash; drop once merged to flashinfer main)"
     ],
     "fast_track_prs": {
-      "NVIDIA/hyperflare-inference": [1179, 1203],
-      "local-inference-lab/flashinfer": [],
-      "local-inference-lab/hyperflare-recipes": []
+      "NVIDIA/hyperflare-inference": [1503, 1233, 1292, 1504, 1203],
+      "local-inference-lab/flashinfer": [745, 746, 794],
+      "local-inference-lab/hyperflare-recipes": [743, 756]
     },
-    "released_from_quarantine": {
-      "local-inference-lab/flashinfer": [540, 547],
-      "local-inference-lab/hyperflare-recipes": [283, 284, 454, 455]
-    }
+    "retired_weights": ["MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored"]
   },
   "deployed_commits": {
-    "NVIDIA/hyperflare-inference": "e6ec8ebc0601c218cd01148a430903c5cbec4835",
-    "local-inference-lab/flashinfer": "7519e8872c8bf9796de335adfd1726b14957f63d",
-    "local-inference-lab/hyperflare-recipes": "a0b713e2b6d3b7fd2722a8f819a484b7393e9b82"
+    "NVIDIA/hyperflare-inference": "4264e26a59b5caa3ae2aa060593dd0df33880ec1",
+    "local-inference-lab/flashinfer": "94cd1e3c7668ce6a44485860697865ec861efbd6",
+    "local-inference-lab/hyperflare-recipes": "47494bda96d2388df0e2592bbbdd2e01553aed95"
   },
-  "updated_at": "2026-12-20T05:39:05+08:00"
+  "merged_audit_heads": {
+    "NVIDIA/hyperflare-inference": "9e4db4ff13b0403d9d30cfe6b5dd17eab998e388",
+    "local-inference-lab/flashinfer": "e0ef8e4d9534fa5cff35dd1706d61db9c855e76b",
+    "local-inference-lab/hyperflare-recipes": "e66db3c1e6e936405aaf34d264f84e985e0580a3"
+  },
+  "updated_at": "2026-12-27T19:45:00+08:00"
 }

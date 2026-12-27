@@ -1,7 +1,7 @@
 """Official sparkDash 社区同口径评测驱动。不切换权重、不自动晋升、不替代 Eval v2 正式门禁。
 
-来源：dgx-spark-ops/bench/sparkdash_bench.py @ 5106e84a784af6002abb02ef35f997c810294231
-脱敏改造：通过 tools/lib/site.py 读取站点 API 与 SPARKDASH_URL；快照落盘 tools/sparkdash/out/<tag>/（gitignored）。
+来源：dgx-spark-ops/bench/sparkdash_bench.py @ a77afb4 (v2.7.0)
+脱敏改造：通过 tools/lib/site.py 读取站点 API 与 SPARKDASH_URL；快照落盘 tools/sparkdash/out/<tag>/（gitignored）；site 子命令支持 official | moss。
 注意：全新隔离缓存首次运行 sparkDash 时 C2–C32 会有一半冷流触发 terminal_prefill，横向比较前务必预热并核对逐流 cachedTokens。
 """
 from __future__ import annotations
@@ -225,7 +225,7 @@ def main(argv=None) -> int:
     live.add_argument("--label", required=True)
     live.add_argument("--until", required=True, help="带时区的测量截止时间，另留恢复和审计余量")
     site = sub.add_parser("site", help="只读复核权重、健康、临时单元和空闲")
-    site.add_argument("--weight", choices=("official", "moonmath"), required=True)
+    site.add_argument("--weight", choices=("official", "moss"), required=True)
     site.add_argument("--out", type=Path, required=True)
     for cmd, count in (("summary", 1), ("compare", 2)):
         offline = sub.add_parser(cmd, help="仅离线读快照")

@@ -1,7 +1,7 @@
 """经 SSH 从 stdin 传入节点执行。仅输出白名单字段，不传原始 argv、日志或配置。
 
-来源：dgx-spark-ops/bench/eval_v2/probe_node.py @ 5106e84a784af6002abb02ef35f997c810294231
-脱敏改造：通过 sys.argv[2] 接收站点 $TP4F_V2_ROOT（缺省回退 ~/hyperflare-v2），移除固定家目录路径假设。
+来源：dgx-spark-ops/bench/eval_v2/probe_node.py @ a77afb4 (v2.7.0)
+脱敏改造：通过 sys.argv[2] 接收站点 $TP4F_V2_ROOT（缺省回退 ~/hyperflare-v2），移除固定家目录路径假设；同步输出 prefixDiskLimit。
 """
 import hashlib
 import json
@@ -113,6 +113,7 @@ def observe(rank, base_dir=None):
                 coreId=entry.parent.name, entryPath=str(entry), entrySha256=sha(entry),
                 flareSha256=sha(proc / "exe"), argvHash=hashlib.sha256(raw).hexdigest(),
                 prestaged="--prestaged" in args, prefixCacheDir=str(prefix),
+                prefixDiskLimit=option("--prefix-cache-disk-limit"),
                 prefixInode=prefix.stat().st_ino, ownFDs=own, foreignFDs=foreign,
                 bind=option("--host") if rank == 0 else None,
                 port=int(option("--port")) if rank == 0 else None,

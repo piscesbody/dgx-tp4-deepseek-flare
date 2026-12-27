@@ -427,3 +427,46 @@ cat /sys/class/infiniband/<hca>/ports/1/gid_attrs/types/3   # ② 逐口断言 =
 - **症状**：同一套在 Eval v2 L3 全部 PASS 的新实例，在全新空白隔离前缀缓存上首次跑 sparkDash Decode，C2–C32 表观吞吐比预热过的旧基线低 6–24%、平均 TTFT 高出数倍，而 Structured C1 / Prose C1 却完全持平或领先。
 - **最快判别**：核对 `raw/{structured,code,prose}.json` 中每档逐流的 `cachedTokens`——若旧基线 `C1–C16` 为 `100%` 全热命中，而新实例 `C2–C32` 恰有一半（`C/2`）流 `cachedTokens` 接近 0（半冷），即为缓存预热口径不一致所致（每路冷流必须串行过 `terminal_prefill512` 约 120–140 ms，严重挤压 400-token 短解码窗）。
 - **处置**：跨实例用 sparkDash 对比 Decode 前，务必先对新实例跑一轮对应并发的预热或直接核对同命中率档位；正式工程性能裁决统一以全预热共同解码窗的 **Eval v2 L3** 为准。
+
+---
+
+## 70.11 `v2.7.0` 专项排障与平台红线（2026-12-27）
+
+### 70.11.1 🚨 严禁 `apt upgrade` 升至 `7.0.0-1024` 或 `7.0.0-1025`（高危平台红线）
+
+- **症状**：执行常规 `apt upgrade` 后节点升级至 `7.0.0-1024-nvidia-64k` 或 `7.0.0-1025-nvidia-64k`，在线推理或满载导出期间出现无征兆整机硬重启、`NVRM: Xid 13` 或静默内存损坏。
+- **最快判别**：四机执行 `uname -r && nvidia-smi --query-gpu=driver_version --format=csv,noheader && ethtool -i enp1s0f0np0 | grep firmware`，核对是否严格等于 **`7.0.0-1019-nvidia-64k`** + **`580.178.04`** + **`28.50.1002`**。
+- **根因**：DGX Spark 社区已广泛实证 `7.0.0-1024` 存在无征兆硬重启 / Xid 13、`7.0.0-1025` 存在内存损坏缺陷。
+- **处置与预防**：
+  1. 尚未升级的集群立即在四机 `apt-mark hold` 锁死 `1019` 内核与驱动元包（命令见 [docs/20](20-host-platform.md)）；
+  2. 已误升的集群通过 GRUB 菜单回退并重新钉选 `7.0.0-1019-nvidia-64k`，重启后按 `docs/20 §20.6` 全检 `PAGESIZE=65536`、RoCE GID index 3 与 GPU 锁频。
+
+### 70.11.2 `flashinfer#784` 导致 Vision AOT 导出 `varlen_attention_out` `SymInt` 崩溃（必带 `#794`）
+
+- **症状**：使用 `flashinfer main@94cd1e3c`（含 `#784`）执行 `--image-concurrency 4` 导出时，文本主干编译完成后在 Vision 导出阶段抛出 `TypeError: plan handle must be an integer, got SymInt` 并中止。
+- **最快判别**：在 `$V2/src/flashinfer` 执行 `git log -n 5 --oneline`，核对是否已合入救火 PR **`#794`**（`6697ea12ce`）。
+- **根因**：`flashinfer#784` 收紧了 `varlen_attention_out` fake op 的类型校验，未放行 `torch.export` 符号追踪期间传入的 `SymInt` plan handle。
+- **处置**：确认 `config/recipe.env` 中 `UPSTREAM_FLASHINFER_PRS="745 746 794"` 并重新运行 `build-hyperflare-runtime.sh`（或单独在 `$V2/src/flashinfer` cherry-pick `#794` 并执行 `uv pip install --no-build-isolation --no-deps -e "$V2/src/flashinfer"`，再同步至四机）；可用 `pytest tests/attention/test_varlen_contracts.py` 验 `42/42 PASS`。注意：若首次导出在 Vision 阶段才崩溃，前期已完成的 `80/80` `b12x` 调优缓存已落盘，合入 `#794` 后重跑导出可直接全热复用（约 25–34 分钟完成）。
+
+### 70.11.3 `#1232/#1233/#1503` 多机盘缓满容淘汰防崩溃与验证
+
+- **症状**：在旧版运行时（不含 `#1233 + #1503`）启用 `--prefix-cache-disk-limit 100G` 长跑写满盘缓后，集中淘汰/过期 unlink 瞬时塞满 `shard::Sharded` 64 帧对端非阻塞通道，日志出现 `HOST_CACHE_STORE_SUBMIT_ERROR`、对端连接关闭/通道毒化，甚至需要临时把盘缓关为 `0` 止损。
+- **根因**：服务期淘汰、64 条过期扫描、退役 unlink 与无边界的祖先级联删除未受 `MAINTENANCE_IN_FLIGHT = shard::BACKLOG / 2 = 32` 限流；同时 `#1503` 修复前存在复制体积计账与 `O(N^2)` 溢出停顿。
+- **处置与确认**：升级至 `v2.7.0`（含 `#1503` + `#1233`，四机 `2G` 满容压测已实测峰值 `100.0%`、`7.60×` 换血、`5,291` 条淘汰、单 250 ms `+231` 文件、`3,561` 次 `Retry(Budget)` 退让 + 24 路并发 NVMe 回载，零报错零断链零损坏）。若曾为规避 `#1232` 将 `PREFIX_CACHE_LIMIT` 临时改为 `0`，升级后可安心恢复为 `100G`；如仍需超大 GPU KV（`14.25M` 档），可按 [docs/50 §50.4.1](50-deploy.md) 主动选择 `16GiB + 0`（`Eval v2 guard.py` 已原生支持 `prefixDiskLimit="0"` 对应 `ownFDs==0` 校验）。
+
+### 70.11.4 `#1287/#1292/#1504` GB10 UMA 长跑通信超时与错误静默挂死
+
+- **症状**：旧版在 GB10 UMA 长跑或对端/HCA 发生异常时，`poll_ranks` 偶发长时间卡死或超时统计未按墙钟触发，掩盖真实 peer/HCA 错误。
+- **根因**：对端轮询未严格以墙钟截止（`#1287`），且在检查截止前未先消费已完成队列。
+- **处置**：`v2.7.0` 已同步抢跑 **`#1292`**（强制墙钟超时并显式上浮 peer/HCA 错）与 **`#1504`**（`poll_ranks` 先轮询本机与对端完成队列再判截止）。若线上日志出现显式 peer/HCA 报错，直接按 [docs/10](10-fabric.md) 与 §70.2 排查物理环网链路/GID，勿盲目重启掩盖。
+
+### 70.11.5 `94820e10` 多机强制加密握手密钥报错（拒启 / 权限不符）
+
+- **症状**：升级至 `v2.7.0` 二进制后启动失败，报缺少 `--rendezvous-token-file`、`rendezvous token file permissions too open`、软链被拒或对端握手鉴权失败。
+- **根因**：上游 `94820e10` 强制多机 `--rendezvous` 加密握手，并严查密钥文件必须为常规非软链文件、权限 `0600`、四机逐字节一致。
+- **处置**：按 [docs/50 §50.2](50-deploy.md) 生成 `0600` 常规文件 `$V2/config/rendezvous.key` 并同步至四机；核对 `boot-cluster.sh.template`（G5 护栏）与 `hyperflare_ctl.py` 校验通过，且切记 `--stage-only` 预分发阶段**不要**传入该参数。
+
+### 70.11.6 冷启后 Eval v2 L0 `prefix-cold cached=1` 假阳性 & Windows LAN 32K 热首字网络抖动鉴别
+
+- **L0 `prefix-cold cached=1` 假阳性**：冷重启重新加载持久化 `100G` 盘缓后，旧版 `smoke.py` 的 L0 `prefix` 试验未传 `cache_salt`，公共聊天模板起始 1 个 BOS/前缀 token 命中了旧盘缓检查点，触发 `cold.cached == 0` 断言误报。`v2.7.0` 已同步 `tools/eval_v2/suites/smoke.py` 修复，为 L0/L2/L3 所有 `cache_trial()` 统一生成独占 `cache_salt` 彻底根治。
+- **跨网段单样本热首字 `hotTtftMs` 抖动鉴别**：若从 Windows 控制机经局域网跑 Eval v2 L3 时仅单个 `prefix32768/hotTtftMs` 偏高（如 `38.57 ms` 触发原生 FAIL），而 128K 热首字与全部 Prefill/Decode 全面提速，**请勿修改或删改原生 L3 报告**，可按以下两步分离归因：① 查服务端 `/metrics` 的 Prometheus TTFT 直方图与队列深度（源集群实证仅 `7.09–11.73 ms`、`queue 0.56–0.87 ms`）；② 在 `node1` 本机 `127.0.0.1:8100` 发同等 32K 热请求核对回环 TTFT（源集群实证中位 **`11.12 ms`**），即可证实额外 ~20 ms 源自 Windows `vEthernet` 短连接 TCP 突发发送 140 KB JSON。

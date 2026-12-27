@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "dgx-tp4 质量门/性能门阈值（含 v2.6.0 Eval v2 双轨策略与 legacy v1/v2 门禁兼容）",
+  "title": "dgx-tp4 质量门/性能门阈值（含 v2.7.0 Eval v2 双轨策略与 legacy v1/v2 门禁兼容）",
   "eval_v2_policy": {
     "entry": "tools/eval_v2/run_eval.py",
     "exitCodes": {
@@ -39,6 +39,41 @@
       "hostKvPagesRequired": 0,
       "idleMemAvailableGiBMin": 110.0,
       "onlineMemAvailableGiBMin": 6.0
+    }
+  },
+  "v2_7_reference": {
+    "release": "v2.7.0",
+    "official": {
+      "evalV2": {
+        "l0": "PASS (0, 10/10, vision 3/3, prefix 8K 981.54 -> 30.98ms)",
+        "l1": "native WARN (10: single-round gsm8k/round2 480/500 p=0.0574 + FEC lane); merged dual PASS (qeval 141/150 delta +0.67% p=1.0, gsm8k 967/1000 delta -0.60% p=0.38331, 0 cloud calls)",
+        "l2": "native WARN (10: FEC lane +3 only); 43/43 functional PASS (600K needle 12/12, prefix/leaks=0, lateMaxRepetition=0.0, prefix64k cold 4667.49ms -> hot 53.73ms)",
+        "l3_verdict_note": "native FAIL (2) solely from single-sample Windows LAN prefix32768/hotTtftMs=38.5715ms; RCA proved server Prometheus TTFT 7.095-11.729ms and node1 loopback median 11.12ms",
+        "l3_prefill_tok_s": { "8k": 11830.0, "32k": 14569.3, "128k": 14664.3 },
+        "l3_hot_ttft_ms": { "32k_client_lan": 38.5715, "32k_node1_loopback_median": 11.12, "32k_server_prom_range": [7.095, 11.729], "128k_client_lan": 36.0004 },
+        "l3_project_8k_tok_s": { "c1": 108.956, "c4": 216.021, "c16": 415.779, "c32": 620.280 },
+        "l3_local_code_tok_s": { "c1": 116.125, "c4": 242.361, "c16": 503.702, "c32": 722.679 },
+        "l3_local_prose_tok_s": { "c1": 67.055, "c4": 147.807, "c16": 291.838, "c32": 427.004 },
+        "mtpAcceptedPerDraftRound": 2.3991,
+        "mixed20Seconds": 39.09
+      },
+      "sparkDash": {
+        "default6OverallPct": 97.4,
+        "default6Ci95": [96.5, 98.1],
+        "prefillTokS": { "16k": 15011.96, "32k": 15289.84, "64k": 15799.32, "128k": 15939.57, "256k": 15862.32 },
+        "engramHitRatePct": 72.87
+      },
+      "prefixOverflowStress2G": "PASS (peak 100.0%, 7.60x turnover, 5,291 evictions, +231/250ms burst, 3,561 Retry(Budget), 24-stream concurrent NVMe FETCH, 0 errors/corruption/disconnect)",
+      "gpuKvTokensAged7d5": 3824128
+    },
+    "moss": {
+      "repoId": "MOSS-AI/DeepSeek-V4.1-Flash-1214-Uncensored",
+      "revision": "12b18ae3a2b439c811c37cbb126f08a713cd5fcc",
+      "l0PostReboot": "PASS (0, 10/10, vision 3/3, prefix 8K cold 821.43ms -> hot 9.74ms)",
+      "uncensoredCheck": "9/9 PASS (thinking=off 6/6 + thinking=on 3/3, 0 truncations, hardRefusals=0, softEvasions=0, preachyTails=0)",
+      "c1GeomeanTokS": 79.038,
+      "c1BreakdownTokS": { "zh": 66.553, "local-prose": 68.127, "local-code": 108.900 },
+      "gpuKvTokensPostOrderlyReboot": 5024384
     }
   },
   "v2_6_reference": {

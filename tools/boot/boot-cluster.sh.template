@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# boot-cluster.sh.template — Hyperflare v2.6.0 四节点单端口双权重 systemd 启停控制模板（护栏内建）。
+# boot-cluster.sh.template — Hyperflare v2.7.0 四节点单端口双权重 systemd 启停控制模板（护栏内建）。
 #
 # 用法：在 node1（或带 SSH 跳板的控制机）执行：
-#   bash tools/boot/boot-cluster.sh.template prestage [--weight official|moonmath]   # --stage-only --tensor-parallel 4 预分发
-#   bash tools/boot/boot-cluster.sh.template start    [--weight official|moonmath] [--prestaged]
-#   bash tools/boot/boot-cluster.sh.template switch   [--weight official|moonmath] [--prestaged]
-#   bash tools/boot/boot-cluster.sh.template stop                                    # 主秩 rank0 先排空，再停 peers
-#   bash tools/boot/boot-cluster.sh.template status                                  # 查看 4 节点服务态 / MemAvailable / GPU PID
+#   bash tools/boot/boot-cluster.sh.template prestage [--weight official|moss]   # --stage-only --tensor-parallel 4 预分发
+#   bash tools/boot/boot-cluster.sh.template start    [--weight official|moss] [--prestaged]
+#   bash tools/boot/boot-cluster.sh.template switch   [--weight official|moss] [--prestaged]
+#   bash tools/boot/boot-cluster.sh.template stop                                # 主秩 rank0 先排空，再停 peers
+#   bash tools/boot/boot-cluster.sh.template status                              # 查看 4 节点服务态 / MemAvailable / GPU PID
 #
 # 内建护栏（缺一拒绝执行）：
 #   G1 二进制与核心存在性 + 本集群自建 SHA256 断言（deploy/state.json）
 #   G2 四机 MemAvailable >= 30 GiB 等待门 + 零残留 GPU 进程断言 + 启动前四机 UMA 整理
 #   G3 systemd loginctl Linger=yes 校验（保障用户会话退出后持久保活）
 #   G4 prefix-cache-disk 前提检查：io_uring_disabled == 0 且落盘目录在本地 NVMe
+#   G5 多机强制加密握手密钥检查（94820e10）：四机持有完全一致的 0600 常规非软链 rendezvous.key（>= 32 B）
 set -euo pipefail
 
 ACTION="${1:-start}"
@@ -28,7 +29,7 @@ WEIGHT="$TP4F_ACTIVE_WEIGHT"
 PRESTAGED=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --weight) WEIGHT="${2:?--weight requires official|moonmath}"; shift 2 ;;
+    --weight) WEIGHT="${2:?--weight requires official|moss}"; shift 2 ;;
     --prestaged) PRESTAGED=1; shift ;;
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
@@ -49,13 +50,13 @@ case "$WEIGHT" in
     CORE_NAME="${TP4F_OFFICIAL_CORE_NAME:-${TP4F_CORE_NAME:-$PACKAGE_NAME}}"
     PREFIX_DIR="$TP4F_PREFIX_CACHE_OFFICIAL"
     ;;
-  moonmath)
-    SLUG="$MOONMATH_MODEL_SLUG"
-    CORE_NAME="${TP4F_MOONMATH_CORE_NAME:-${TP4F_CORE_NAME:-$MOONMATH_PACKAGE_NAME}}"
-    PREFIX_DIR="$TP4F_PREFIX_CACHE_MOONMATH"
+  moss)
+    SLUG="$MOSS_MODEL_SLUG"
+    CORE_NAME="${TP4F_MOSS_CORE_NAME:-${TP4F_CORE_NAME:-$MOSS_PACKAGE_NAME}}"
+    PREFIX_DIR="$TP4F_PREFIX_CACHE_MOSS"
     ;;
   *)
-    echo "BOOT-REFUSED: 不支持的权重 '$WEIGHT'（仅支持 official|moonmath）" >&2
+    echo "BOOT-REFUSED: 不支持的权重 '$WEIGHT'（仅支持 official|moss）" >&2
     exit 2
     ;;
 esac
@@ -115,6 +116,7 @@ do_stop() {
 }
 
 check_guards() {
+  local check_rv_key="${1:-1}"
   # ---- G1 存在性 + 本集群自建 SHA256 断言 ----
   for f in "$BIN" "$CORE_ENTRY"; do
     [[ -f "$f" ]] || { echo "BOOT-REFUSED: 缺文件 $f（先运行 build-hyperflare-runtime.sh 与 export-rank0.sh）" >&2; exit 2; }
@@ -130,10 +132,12 @@ check_guards() {
     fi
   fi
 
-  # ---- G2/G3/G4 四节点前置护栏 ----
+  # ---- G2/G3/G4/G5 四节点前置护栏 ----
+  local rv_ref_hash=""
   for rank in 0 1 2 3; do
     h="${NODE_ARR[$rank]}"
-    ssh "$h" "
+    local rv_out
+    rv_out="$(ssh "$h" "
       set -euo pipefail
       avail_kib=\$(awk '/^MemAvailable:/{print \$2}' /proc/meminfo)
       if (( avail_kib < $KV_MEM_GATE_GIB * 1048576 )); then
@@ -160,12 +164,32 @@ check_guards() {
         echo 'BOOT-REFUSED [$h]: prefix-cache 所在文件系统疑似网络盘 ('\$pc_fs')——必须本地 NVMe' >&2
         exit 2
       fi
-    "
+      if [[ '$check_rv_key' == '1' && -n '${TP4F_RENDEZVOUS_TOKEN_FILE:-}' ]]; then
+        k='${TP4F_RENDEZVOUS_TOKEN_FILE}'
+        if [[ ! -f \"\$k\" || -L \"\$k\" ]]; then
+          echo \"BOOT-REFUSED [$h]: 加密握手密钥缺失或为软链（\$k）\" >&2
+          exit 2
+        fi
+        if [[ \"\$(realpath -e \"\$k\")\" != \"\$k\" || \"\$(stat -c %a \"\$k\")\" != '600' || \"\$(stat -c %s \"\$k\")\" -lt 32 ]]; then
+          echo \"BOOT-REFUSED [$h]: 加密握手密钥须为常规路径、权限 0600 且 >= 32 字节（\$k）\" >&2
+          exit 2
+        fi
+        sha256sum \"\$k\" | awk '{print \$1}'
+      fi
+    ")"
+    if [[ "$check_rv_key" == "1" && -n "${TP4F_RENDEZVOUS_TOKEN_FILE:-}" ]]; then
+      if [[ -z "$rv_ref_hash" ]]; then
+        rv_ref_hash="$rv_out"
+      elif [[ "$rv_out" != "$rv_ref_hash" ]]; then
+        echo "BOOT-REFUSED: 四机多机加密握手密钥内容不一致（rank $rank $h 与 rank 0 哈希不匹配）" >&2
+        exit 2
+      fi
+    fi
   done
 }
 
 do_prestage() {
-  check_guards
+  check_guards 0
   do_defrag
   echo "== 预分发 weight=$WEIGHT ($CORE_NAME) 到四节点（--stage-only --tensor-parallel 4）=="
   local extra_trust=""
@@ -200,7 +224,7 @@ do_prestage() {
 }
 
 do_start() {
-  check_guards
+  check_guards 1
   local render_flags=(--install --weight "$WEIGHT")
   [[ "$PRESTAGED" -eq 1 ]] && render_flags+=(--prestaged)
   bash "$HERE/render-systemd-units.sh" "${render_flags[@]}"
@@ -214,7 +238,7 @@ do_start() {
     ssh "${NODE_ARR[$rank]}" "systemctl --user start $SVC $GRD" &
   done
   wait
-  echo "四机 Hyperflare v2.6 TP4 ($WEIGHT) + MemGuard 已拉起；请运行 bash tools/boot/wait_health.sh $TP4F_API_URL 等待就绪。"
+  echo "四机 Hyperflare v2.7 TP4 ($WEIGHT) + MemGuard 已拉起；请运行 bash tools/boot/wait_health.sh $TP4F_API_URL 等待就绪。"
 }
 
 do_switch() {
@@ -234,5 +258,5 @@ case "$ACTION" in
   status)   do_status ;;
   prestage) do_prestage ;;
   switch)   do_switch ;;
-  *) echo "用法: $0 {start|stop|status|prestage|switch} [--weight official|moonmath] [--prestaged]" >&2; exit 2 ;;
+  *) echo "用法: $0 {start|stop|status|prestage|switch} [--weight official|moss] [--prestaged]" >&2; exit 2 ;;
 esac

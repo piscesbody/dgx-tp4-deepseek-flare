@@ -189,6 +189,9 @@ def runtime(ep: dict, weight: str, rows: list[dict]) -> tuple[dict, dict]:
                 if opt in ("--roce-ring", "--roce-proxy", "--prestaged", "--mtp-adaptive-verification",
                            "--embedding-table-resident-scales", "--no-advertise"):
                     params[opt] = True
+                elif opt == "--rendezvous-token-file":
+                    # 仅记录是否启用加密握手，不暴露站点私有密钥路径
+                    params["--rendezvous-token-file"] = "<configured>"
                 elif opt in ("--gpus", "--memory-limit", "--max-concurrency", "--mtp-draft-tokens",
                              "--embedding-table-storage", "--embedding-table-workers", "--embedding-table-cache-size",
                              "--prefix-cache-disk", "--prefix-cache-disk-limit", "--prefix-cache-memory",

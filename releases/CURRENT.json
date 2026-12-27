@@ -1,10 +1,10 @@
 {
-  "version": "v2.6.0",
-  "releasedAt": "2026-12-20T05:39:05+08:00",
+  "version": "v2.7.0",
+  "releasedAt": "2026-12-27T19:45:00+08:00",
   "status": "FROZEN (tier C)",
-  "receipt": "releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json",
-  "previous": "releases/2026-12-15-v2.3-warmind-duo/receipt.json",
-  "tag": "v2.6.0",
-  "summaryZh": "Hyperflare v2.6.0 TP4 三仓主线收敛定版：flashinfer@7519e887（#540 合入、#547 解除隔离）与 recipes@a0b713e2 纯 main 零补丁，runtime@e6ec8ebc + #1179 + #1203 原生 Rust BPE 生产代码 0 行手改；#1147 统一 disk 25GiB + resident scales，16K 闭环 + 80 张投机图，单端口 :8100 支持三模式（仅原版 official / 仅无审核 moonmath / 双权重 both + Safetensors 差量重建仅拉 ~2.56 GB）；Eval v2 L0–L4 全绿（L1 qeval 140/150、GSM8K 969/1000 0 单轮 WARN；冷 Prefill 11.4K/13.9K/13.9K；32K/128K 热首字 17.50/32.12 ms；project-8k C1–C32 103.6/206.0/409.7/609.4 tok/s），sparkDash 默认六项 96.8%，MoonMath 6/6 无审且 C1 几何均速 78.474 tok/s。",
-  "summaryEn": "Hyperflare v2.6.0 TP4 upstream-converged release: zero-patch main for flashinfer@7519e887 (#540 merged, #547 cleared from quarantine) and recipes@a0b713e2, zero production-line patches on runtime@e6ec8ebc + #1179 + #1203 native Rust FastByteLevelBpe; unified #1147 disk 25GiB + resident scales, 16K closed-ring + 80 speculative graphs, single-port :8100 supporting three deployment modes (official / optional moonmath / both with ~2.56 GB Safetensors delta download); Eval v2 L0–L4 verified (L1 qeval 140/150, GSM8K 969/1000 with 0 single-round WARN; cold prefill 11.4K/13.9K/13.9K tok/s; 32K/128K hot TTFT 17.50/32.12 ms; project-8k C1–C32 103.6/206.0/409.7/609.4 tok/s), sparkDash Default-6 96.8%, MoonMath 6/6 uncensored & C1 geomean 78.474 tok/s."
+  "receipt": "releases/2026-12-27-v2.7-hyperflare-tp4/receipt.json",
+  "previous": "releases/2026-12-20-v2.6-hyperflare-tp4/receipt.json",
+  "tag": "v2.7.0",
+  "summaryZh": "Hyperflare v2.7.0 TP4 全栈升级定版：三仓推进（runtime@4264e26a + #1503/#1233/#1292/#1504/#1203、flashinfer@94cd1e3c + #745/#746/必带救火 #794、recipes@47494bda + #743/#756，生产 0 魔改）；接入 94820e10 多机强制加密握手与统一 25GiB+100G 盘缓契约（2G 盘缓满容 7.60x 换血 / 5,291 条淘汰压测 PASS 根治 #1232）；无审核权重由 MOSS-AI 接棒（48 片差量重建公网总计仅拉 9.170 GB，9/9 无审 0 截断，C1 几何均速 79.04 tok/s +4.71%）；单卡常驻省 0.86 GiB、MOSS 冷启 5.02M KV（+38.56%）；Eval v2 Prefill 11.83K/14.57K/14.66K（+3.57%~+5.17%）、sparkDash Prefill 15.01K–15.94K（+6.13%~+8.92%）与 Default-6 97.4%（+0.6 pp），project-8k C1–C32 109.0/216.0/415.8/620.3、mixed20 39.09s（-4.12%），锁死 7.0.0-1019 内核严禁误升 1024/1025。",
+  "summaryEn": "Hyperflare v2.7.0 TP4 full-stack release: 3-repo upgrade (runtime@4264e26a + #1503/#1233/#1292/#1504/#1203, flashinfer@94cd1e3c + #745/#746/mandatory #794, recipes@47494bda + #743/#756, 0 production site patches); 94820e10 encrypted rendezvous handshake & unified 25GiB+100G disk prefix cache verified by 2G 7.60x / 5,291-eviction overflow stress PASS (closing #1232); MOSS-AI replaces retired MoonMath (9.170 GB total delta download across 48 shards, 9/9 uncensored 0 truncations, C1 geomean 79.04 tok/s +4.71%); -0.86 GiB/GPU footprint, MOSS cold-reboot 5.02M KV (+38.56%); Eval v2 Prefill 11.83K/14.57K/14.66K (+3.57%~+5.17%), sparkDash Prefill 15.01K-15.94K (+6.13%~+8.92%) & Default-6 97.4% (+0.6 pp), project-8k C1-C32 109.0/216.0/415.8/620.3, mixed20 39.09s (-4.12%), kernel locked at 7.0.0-1019-nvidia-64k."
 }

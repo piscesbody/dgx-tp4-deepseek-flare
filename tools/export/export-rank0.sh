@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# export-rank0.sh — Hyperflare v2.6.0 模型导出 rank0（node1 发起端）。
-# 特性：canonical LCM MXFP4 + 16K prefill 分块 + 80 张投机图 + 闭环 ring_rsag_allreduce=True + 四前置护栏。
-# 支持三模式（DEPLOY_MODE=official|moonmath|both）：
-#   bash tools/export/export-rank0.sh [--weight official|moonmath] [--model-source <path_or_repo>] [extra export args...]
+# export-rank0.sh — Hyperflare v2.7.0 模型导出 rank0（node1 发起端）。
+# 特性：canonical LCM MXFP4 + 16K prefill 分块 + 80 张投机图 + 闭环 ring_rsag_allreduce=True + flashinfer#745/#794 + recipes#743/#756 + 四前置护栏。
+# 支持三模式（DEPLOY_MODE=official|moss|both）：
+#   bash tools/export/export-rank0.sh [--weight official|moss] [--model-source <path_or_repo>] [extra export args...]
 # 用法：先在 node2..node4 启动 export-join.sh 1/2/3，再在 node1 执行本脚本。
 set -euo pipefail
 umask 077
@@ -22,7 +22,7 @@ MODEL_SOURCE=""
 EXTRA_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --weight) WEIGHT="${2:?--weight requires official|moonmath}"; shift 2 ;;
+    --weight) WEIGHT="${2:?--weight requires official|moss}"; shift 2 ;;
     --model-source) MODEL_SOURCE="${2:?--model-source requires path or repo_id}"; shift 2 ;;
     *) EXTRA_ARGS+=("$1"); shift ;;
   esac
@@ -38,17 +38,17 @@ if [[ -z "$MODEL_SOURCE" ]]; then
     official)
       MODEL_SOURCE="$MODEL_REPO_ID"
       ;;
-    moonmath)
-      if [[ -n "$TP4F_MOONMATH_MODEL_DIR" ]]; then
-        MODEL_SOURCE="$TP4F_MOONMATH_MODEL_DIR"
+    moss)
+      if [[ -n "$TP4F_MOSS_MODEL_DIR" ]]; then
+        MODEL_SOURCE="$TP4F_MOSS_MODEL_DIR"
       else
-        MODEL_SOURCE="$MOONMATH_REPO_ID"
+        MODEL_SOURCE="$MOSS_REPO_ID"
       fi
       ;;
   esac
 fi
 
-echo "== Hyperflare v2.6.0 rank0 导出：mode=$TP4F_DEPLOY_MODE weight=$WEIGHT source=$MODEL_SOURCE =="
+echo "== Hyperflare v2.7.0 rank0 导出：mode=$TP4F_DEPLOY_MODE weight=$WEIGHT source=$MODEL_SOURCE =="
 
 [[ -d "$RECIPES_DIR/.venv" ]] || { echo "EXPORT-REFUSED: 未找到 $RECIPES_DIR/.venv（先运行 build-hyperflare-runtime.sh）" >&2; exit 2; }
 [[ -f "$CONFIG_TOML" ]] || { echo "EXPORT-REFUSED: 未找到 $CONFIG_TOML" >&2; exit 2; }

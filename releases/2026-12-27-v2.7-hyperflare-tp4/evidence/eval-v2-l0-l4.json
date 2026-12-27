@@ -1,0 +1,84 @@
+{
+  "schema": "dgx-tp4-evidence/v2.7",
+  "source": "Sanitized Eval v2 L0-L4 + 32K hot TTFT RCA summary from source cluster v2.7.0 Official Phase 1 (2026-12-27)",
+  "identity": {
+    "weight": "official",
+    "rank0CoreId": "gb10-tp4-202612270755",
+    "peerCoreId": "gb10-tp4-202612270757",
+    "entrySha256": "3797250f50361820ec7bae69a06114f598ab3d9cc4ab1c884ac5c0e6a43dc5c1",
+    "flareSha256": "7913f5212d1e3b3314b968e9bc5fbd44bfafc967322bd68a5800913a2911d802",
+    "runtimeHead": "9e4db4ff13b0403d9d30cfe6b5dd17eab998e388",
+    "flashinferHead": "e0ef8e4d9534fa5cff35dd1706d61db9c855e76b",
+    "recipesHead": "e66db3c1e6e936405aaf34d264f84e985e0580a3",
+    "gpuKvTokensAged7d5": 3824128,
+    "hostKvPages": 0,
+    "sampling": { "temperature": 1.0, "top_p": 1.0, "topKSent": false, "clampDeltasAllZero": true }
+  },
+  "l0Smoke": {
+    "verdict": "PASS",
+    "exitCode": 0,
+    "cases": "10/10",
+    "vision": "3/3",
+    "prefix8kColdTtftMs": 981.54,
+    "prefix8kHotTtftMs": 30.98,
+    "prefix8kHitRate": 1.0,
+    "prefix8kFaithful": 1
+  },
+  "l1Quality": {
+    "nativeVerdict": "WARN",
+    "nativeExitCode": 10,
+    "mergedVerdict": "PASS",
+    "cloudApiCalls": 0,
+    "qeval": { "local": "141/150 (70+71)", "cloud": "140/150 (70+70)", "delta": "+0.67%", "ci95": "[-1.33%, +3.33%]", "pExact": 1.0 },
+    "gsm8k": { "local": "967/1000 (487+480)", "cloud": "973/1000 (485+488)", "delta": "-0.60%", "ci95": "[-1.60%, +0.30%]", "pExact": 0.38331 },
+    "nativeWarnCause": "single-round gsm8k/round2 480/500 (p=0.0574, 2 truncations vs cloud 1) + FEC lane delta"
+  },
+  "l2AgentSoak": {
+    "nativeVerdict": "WARN",
+    "nativeExitCode": 10,
+    "nativeWarnCause": "FEC lane +3 only (0 CRC/PCS/link_down)",
+    "functionalPassed": "43/43",
+    "needle32kTo600k": "12/12",
+    "prefixLeaks": 0,
+    "lateMaxRepetition": 0.0,
+    "prefix64kColdTtftMs": 4667.49,
+    "prefix64kColdDeltaVsV26": "-4.30%",
+    "prefix64kHotTtftMs": 53.73,
+    "prefix64kHitRate": 1.0
+  },
+  "l3Perf": {
+    "nativeVerdict": "FAIL",
+    "nativeExitCode": 2,
+    "requestsCompleted": "669/669",
+    "metricsCount": 74,
+    "nativeFailMetric": "prefix32768/hotTtftMs = 38.5715 ms (+35.43% vs v2.4.1, +120.36% vs v2.6)",
+    "rca32kHotTtft": {
+      "serverPrometheusTtftMsRange": [7.095, 11.729],
+      "serverQueueMsRange": [0.563, 0.871],
+      "outboundInFlight": 0,
+      "node1LoopbackEndToEndMsRange": [10.85, 14.77],
+      "node1LoopbackMedianMs": 11.12,
+      "windowsLanSend140KBJsonMs": [12.28, 13.47],
+      "conclusion": "Server hot-prefix inference speed unchanged (~7-11 ms); native L3 FAIL preserved unmodified per honesty rule"
+    },
+    "headlinesVsV26": {
+      "prefill/8192": { "value": 11830.0, "vsV26": "+3.57%" },
+      "prefill/32768": { "value": 14569.3, "vsV26": "+5.17%" },
+      "prefill/131072": { "value": 14664.3, "vsV26": "+5.14%" },
+      "project-8k/1": { "value": 108.956, "vsV26": "+5.17%" },
+      "project-8k/4": { "value": 216.021, "vsV26": "+4.85%" },
+      "project-8k/16": { "value": 415.779, "vsV26": "+1.47%" },
+      "project-8k/32": { "value": 620.280, "vsV26": "+1.78%" },
+      "local-code/1": { "value": 116.125, "vsV26": "-3.15% (random MTP 3.08 vs 3.56)" },
+      "local-code/4": { "value": 242.361, "vsV26": "+1.01%" },
+      "local-code/16": { "value": 503.702, "vsV26": "+4.11%" },
+      "local-code/32": { "value": 722.679, "vsV26": "+0.21%" },
+      "local-prose/1": { "value": 67.055, "vsV26": "+4.30%" },
+      "local-prose/4": { "value": 147.807, "vsV26": "+3.21%" },
+      "local-prose/16": { "value": 291.838, "vsV26": "+1.27%" },
+      "local-prose/32": { "value": 427.004, "vsV26": "+2.55%" },
+      "mtpAcceptedPerDraftRound": { "value": 2.3991, "vsV26": "+1.28%" },
+      "mixed20Seconds": { "value": 39.085, "vsV26": "-4.12%" }
+    }
+  }
+}

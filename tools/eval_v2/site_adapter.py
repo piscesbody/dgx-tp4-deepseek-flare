@@ -1,7 +1,7 @@
 """Eval v2 站点适配层：统一通过 tools/lib/site.py、config/recipe.env、config/gate-thresholds.json 与可选 deploy/state.json 注入站点配置。
 
-来源：适配自 dgx-spark-ops/control/site_env.py @ 5106e84a784af6002abb02ef35f997c810294231
-脱敏改造：移除所有硬编码 IP/主机名/用户名/绝对路径，全部改由 site/site.env 驱动。
+来源：适配自 dgx-spark-ops/control/site_env.py @ a77afb4 (v2.7.0)
+脱敏改造：移除所有硬编码 IP/主机名/用户名/绝对路径，全部改由 site/site.env 驱动（支持 official / moss）。
 """
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def build_runtime_state(cfg: dict | None = None, recipe: dict | None = None) -> 
     cores = {}
     for w, slug_key, pkg_key, rev_key, repo_key in (
         ("official", "CORE_MODEL_SLUG", "PACKAGE_NAME", "MODEL_REVISION", "MODEL_REPO_ID"),
-        ("moonmath", "MOONMATH_MODEL_SLUG", "MOONMATH_PACKAGE_NAME", "MOONMATH_REVISION", "MOONMATH_REPO_ID"),
+        ("moss", "MOSS_MODEL_SLUG", "MOSS_PACKAGE_NAME", "MOSS_REVISION", "MOSS_REPO_ID"),
     ):
         ws = weights_state.get(w) or {}
         slug = recipe.get(slug_key, w)
@@ -97,6 +97,7 @@ def build_runtime_state(cfg: dict | None = None, recipe: dict | None = None) -> 
             "entryPath": entry_path,
             "rankEntryPaths": rank_paths,
             "entrySha256": ws.get("entrySha256") or None,
+            "prefixCacheDiskLimit": ws.get("prefixCacheDiskLimit") or cfg.get("prefix_cache_limit", "100G"),
             "prestaged": bool(ws.get("prestaged", True)),
             "signatureVerified": bool(ws.get("signatureVerified", True)),
             "noVision": bool(ws.get("noVision", False)),
@@ -117,7 +118,7 @@ def build_runtime_state(cfg: dict | None = None, recipe: dict | None = None) -> 
             "prefixCacheByWeight": cfg["prefix_cache_by_weight"],
         },
         "activeDeployment": {
-            "version": "2.6.0",
+            "version": "2.7.0",
             "activeWeight": active_weight,
             "activeCoreId": cores[active_weight]["coreId"],
             "isolated": bool(deploy.get("isolated", False)),

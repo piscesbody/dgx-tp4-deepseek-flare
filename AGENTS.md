@@ -1,6 +1,6 @@
 # AGENTS.md — agent 入口（dgx-tp4-deepseek-flare）
 
-本仓库是 **4×DGX Spark（GB10）集群上 DeepSeek-V4.1-Flash-1214 × Hyperflare TP4（v2.6.0）部署的复刻配方库**：从裸机基础环境、可选三模式备料（原版 / 无审核 / 双权重差量下载）到 16K 闭环核心导出、单端口 `:8100` 服务部署、Eval v2 / sparkDash 验收与版本治理。不包含模型权重与大二进制。
+本仓库是 **4×DGX Spark（GB10）集群上 DeepSeek-V4.1-Flash-1214 × Hyperflare TP4（v2.7.0）部署的复刻配方库**：从裸机基础环境（锁死 `7.0.0-1019-nvidia-64k`）、可选三模式备料（原版 `official` / 无审核 `moss` / 双权重 `both` + MOSS `9.170 GB` 差量下载）到 16K 闭环核心导出、单端口 `:8100` + `94820e10` 加密握手服务部署、Eval v2 / sparkDash 验收与版本治理。不包含模型权重与大二进制。
 
 > **部署任务（无论哪个 agent 工具）**：读 [AI-RUNBOOK.md](AI-RUNBOOK.md) 并只通过 `tools/pilot/pilot.sh` 驱动；退出码 3 = 必须问用户。
 

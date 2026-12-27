@@ -4,7 +4,7 @@
 # 语义：
 #   1. 读取 $TP4F_SITE（缺省 <repo>/site/site.env）；
 #   2. 逐键校验必填项与占位符：出现 CHANGEME / <...> / RFC5737 文档地址即拒绝执行（fail-closed）；
-#   3. 导出规范化变量 TP4F_* 供工具消费；派生 API_URL / 双权重前缀缓存 / FABRIC_TARGETS。
+#   3. 导出规范化变量 TP4F_* 供工具消费；派生 API_URL / 双权重（official | moss）前缀缓存 / 加密握手密钥路径 / FABRIC_TARGETS。
 # 退出码：0=加载成功；2=配置缺失或占位符未替换。
 
 set -euo pipefail
@@ -63,41 +63,50 @@ case "$TP4F_DEPLOY_MODE" in
     export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-official}"
     [[ "$TP4F_ACTIVE_WEIGHT" == "official" ]] || fail "DEPLOY_MODE=official 不允许 ACTIVE_WEIGHT=$TP4F_ACTIVE_WEIGHT"
     ;;
-  moonmath)
-    export TP4F_ENABLED_WEIGHTS="moonmath"
-    export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-moonmath}"
-    [[ "$TP4F_ACTIVE_WEIGHT" == "moonmath" ]] || fail "DEPLOY_MODE=moonmath 不允许 ACTIVE_WEIGHT=$TP4F_ACTIVE_WEIGHT"
+  moss)
+    export TP4F_ENABLED_WEIGHTS="moss"
+    export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-moss}"
+    [[ "$TP4F_ACTIVE_WEIGHT" == "moss" ]] || fail "DEPLOY_MODE=moss 不允许 ACTIVE_WEIGHT=$TP4F_ACTIVE_WEIGHT"
     ;;
   both)
-    export TP4F_ENABLED_WEIGHTS="official moonmath"
+    export TP4F_ENABLED_WEIGHTS="official moss"
     export TP4F_ACTIVE_WEIGHT="${ACTIVE_WEIGHT:-official}"
     case "$TP4F_ACTIVE_WEIGHT" in
-      official|moonmath) ;;
-      *) fail "ACTIVE_WEIGHT 仅支持 official 或 moonmath，收到：$TP4F_ACTIVE_WEIGHT" ;;
+      official|moss) ;;
+      *) fail "ACTIVE_WEIGHT 仅支持 official 或 moss，收到：$TP4F_ACTIVE_WEIGHT" ;;
     esac
     ;;
   *)
-    fail "DEPLOY_MODE 仅支持 official、moonmath 或 both，收到：$TP4F_DEPLOY_MODE"
+    fail "DEPLOY_MODE 仅支持 official、moss 或 both，收到：$TP4F_DEPLOY_MODE"
     ;;
 esac
 export TP4F_OFFICIAL_CORE_NAME="${OFFICIAL_CORE_NAME:-}"
-export TP4F_MOONMATH_CORE_NAME="${MOONMATH_CORE_NAME:-}"
+export TP4F_MOSS_CORE_NAME="${MOSS_CORE_NAME:-}"
 export TP4F_OFFICIAL_MODEL_DIR="${OFFICIAL_MODEL_DIR:-$CHECKPOINT_DIR}"
-if [[ -n "${MOONMATH_MODEL_DIR:-}" ]]; then
-  export TP4F_MOONMATH_MODEL_DIR="$MOONMATH_MODEL_DIR"
-elif [[ "$TP4F_DEPLOY_MODE" == "moonmath" ]]; then
-  export TP4F_MOONMATH_MODEL_DIR="$CHECKPOINT_DIR"
+if [[ -n "${MOSS_MODEL_DIR:-}" ]]; then
+  export TP4F_MOSS_MODEL_DIR="$MOSS_MODEL_DIR"
+elif [[ "$TP4F_DEPLOY_MODE" == "moss" ]]; then
+  export TP4F_MOSS_MODEL_DIR="$CHECKPOINT_DIR"
 else
-  export TP4F_MOONMATH_MODEL_DIR=""
+  export TP4F_MOSS_MODEL_DIR=""
 fi
 export TP4F_PREFIX_CACHE_OFFICIAL="${PREFIX_CACHE_OFFICIAL:-$TP4F_V2_ROOT/prefix-cache-official}"
-export TP4F_PREFIX_CACHE_MOONMATH="${PREFIX_CACHE_MOONMATH:-$TP4F_V2_ROOT/prefix-cache-moonmath}"
+export TP4F_PREFIX_CACHE_MOSS="${PREFIX_CACHE_MOSS:-$TP4F_V2_ROOT/prefix-cache-moss}"
 if [[ -n "${PREFIX_CACHE_DIR:-}" ]]; then
   export TP4F_PREFIX_CACHE_DIR="$PREFIX_CACHE_DIR"
-elif [[ "$TP4F_ACTIVE_WEIGHT" == "moonmath" ]]; then
-  export TP4F_PREFIX_CACHE_DIR="$TP4F_PREFIX_CACHE_MOONMATH"
+elif [[ "$TP4F_ACTIVE_WEIGHT" == "moss" ]]; then
+  export TP4F_PREFIX_CACHE_DIR="$TP4F_PREFIX_CACHE_MOSS"
 else
   export TP4F_PREFIX_CACHE_DIR="$TP4F_PREFIX_CACHE_OFFICIAL"
+fi
+
+# v2.7.0 (94820e10) 多机强制加密握手密钥路径（缺省 $TP4F_V2_ROOT/config/rendezvous.key；显式设 none 禁用）
+if [[ "${RENDEZVOUS_TOKEN_FILE:-}" == "none" ]]; then
+  export TP4F_RENDEZVOUS_TOKEN_FILE=""
+elif [[ -n "${RENDEZVOUS_TOKEN_FILE:-}" ]]; then
+  export TP4F_RENDEZVOUS_TOKEN_FILE="$RENDEZVOUS_TOKEN_FILE"
+else
+  export TP4F_RENDEZVOUS_TOKEN_FILE="$TP4F_V2_ROOT/config/rendezvous.key"
 fi
 
 export TP4F_PREFIX_CACHE_LIMIT="${PREFIX_CACHE_LIMIT:-100G}"

@@ -1,4 +1,4 @@
-"""Eval v2 离线单元测试（覆盖 stats / quality / agent-soak / perf / compare / guard / uncensored / site 3-mode）。
+"""Eval v2 离线单元测试（覆盖 stats / quality / smoke cache_salt / agent-soak / perf / compare / guard / uncensored / site 3-mode & rendezvous encryption）。
 
 用法：
     python -B -m unittest discover -s tools/eval_v2/tests -v
@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -20,7 +19,7 @@ if str(ROOT) not in sys.path:
 from tools.eval_v2 import compare, guard, stats, uncensored_review  # noqa: E402
 from tools.eval_v2.common import BASELINES, FIXTURES, SCHEMA, Invalid, digest, read, report as init  # noqa: E402
 from tools.eval_v2.site_adapter import CLOUD_QUALITY_REFERENCE, load_policy  # noqa: E402
-from tools.eval_v2.suites import agent_soak, perf, quality, uncensored, uncensored_screen  # noqa: E402
+from tools.eval_v2.suites import agent_soak, perf, quality, smoke, uncensored, uncensored_screen  # noqa: E402
 
 
 class TestSiteThreeMode(unittest.TestCase):
@@ -39,7 +38,7 @@ class TestSiteThreeMode(unittest.TestCase):
         )
         return p
 
-    def test_deploy_modes(self):
+    def test_deploy_modes_and_rendezvous_token(self):
         from tools.eval_v2 import site_adapter  # noqa: E402
         site_mod = site_adapter._site
 
@@ -49,24 +48,30 @@ class TestSiteThreeMode(unittest.TestCase):
             self.assertEqual(c_def["deploy_mode"], "official")
             self.assertEqual(c_def["enabled_weights"], ("official",))
             self.assertEqual(c_def["active_weight"], "official")
+            self.assertEqual(c_def["rendezvous_token_file"], "/data/work/hyperflare-v2/config/rendezvous.key")
 
-            c_mm = site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="moonmath"\n')))
-            self.assertEqual(c_mm["deploy_mode"], "moonmath")
-            self.assertEqual(c_mm["enabled_weights"], ("moonmath",))
-            self.assertEqual(c_mm["active_weight"], "moonmath")
-            self.assertEqual(c_mm["moonmath_model_dir"], "/data/models/official")
+            c_moss = site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="moss"\n')))
+            self.assertEqual(c_moss["deploy_mode"], "moss")
+            self.assertEqual(c_moss["enabled_weights"], ("moss",))
+            self.assertEqual(c_moss["active_weight"], "moss")
+            self.assertEqual(c_moss["moss_model_dir"], "/data/models/official")
 
-            c_both = site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="both"\nACTIVE_WEIGHT="moonmath"\n')))
+            c_both = site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="both"\nACTIVE_WEIGHT="moss"\n')))
             self.assertEqual(c_both["deploy_mode"], "both")
-            self.assertEqual(c_both["enabled_weights"], ("official", "moonmath"))
-            self.assertEqual(c_both["active_weight"], "moonmath")
+            self.assertEqual(c_both["enabled_weights"], ("official", "moss"))
+            self.assertEqual(c_both["active_weight"], "moss")
+
+            c_norv = site_mod.load_site(str(self._write_site(d, 'RENDEZVOUS_TOKEN_FILE="none"\n')))
+            self.assertEqual(c_norv["rendezvous_token_file"], "")
 
             with self.assertRaises(site_mod.SiteConfigError):
-                site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="official"\nACTIVE_WEIGHT="moonmath"\n')))
+                site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="official"\nACTIVE_WEIGHT="moss"\n')))
+            with self.assertRaises(site_mod.SiteConfigError):
+                site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="moonmath"\n')))
             with self.assertRaises(site_mod.SiteConfigError):
                 site_mod.load_site(str(self._write_site(d, 'DEPLOY_MODE="invalid"\n')))
 
-            # Verify hyperflare_ctl respects DEPLOY_MODE and builds v2.6 #1147 / #1178 flags
+            # Verify hyperflare_ctl respects DEPLOY_MODE and builds v2.7 flags (incl. --rendezvous-token-file)
             from tools.boot import hyperflare_ctl  # noqa: E402
             recipe = site_mod.load_recipe()
             spec_of = hyperflare_ctl.resolve_weight(c_def, recipe, "official")
@@ -75,11 +80,46 @@ class TestSiteThreeMode(unittest.TestCase):
             self.assertIn("disk", args_of)
             self.assertIn("25GiB", args_of)
             self.assertIn("--embedding-table-resident-scales", args_of)
+            self.assertIn("--rendezvous-token-file", args_of)
+            self.assertIn("/data/work/hyperflare-v2/config/rendezvous.key", args_of)
             self.assertNotIn("--mtp-adaptive-verification-alpha", args_of)
+
+            # stage_only must NOT pass --rendezvous-token-file
+            args_stage = hyperflare_ctl.build_flare_args(c_def, spec_of, 0, stage_only=True)
+            self.assertIn("--stage-only", args_stage)
+            self.assertIn("--tensor-parallel", args_stage)
+            self.assertNotIn("--rendezvous-token-file", args_stage)
+
             with self.assertRaises(ValueError):
-                hyperflare_ctl.resolve_weight(c_def, recipe, "moonmath")
-            spec_mm = hyperflare_ctl.resolve_weight(c_both, recipe, "moonmath")
-            self.assertEqual(spec_mm["prefixDir"], "/data/work/hyperflare-v2/prefix-cache-moonmath")
+                hyperflare_ctl.resolve_weight(c_def, recipe, "moss")
+            spec_moss = hyperflare_ctl.resolve_weight(c_both, recipe, "moss")
+            self.assertEqual(spec_moss["prefixDir"], "/data/work/hyperflare-v2/prefix-cache-moss")
+
+
+class TestSmokeCacheSalt(unittest.TestCase):
+    def test_l0_cache_trial_always_passes_exclusive_cache_salt(self):
+        seen_salts = []
+
+        class FakeApi:
+            def chat(self, case, messages, max_tokens, stream=False, seed=None, cache_salt=None):
+                seen_salts.append((case, cache_salt))
+                is_hot = case.endswith("-hot")
+                return SimpleNamespace(
+                    prompt=8684,
+                    cached=8684 if is_hot else 0,
+                    ttft=9.74 if is_hot else 821.43,
+                    finish="stop",
+                    text="ORANGE",
+                )
+
+        doc = init("smoke", "l0-salt-check")
+        smoke.cache_trial(FakeApi(), doc, "prefix", "Record 0\nReply ORANGE", "ORANGE")
+        self.assertEqual(len(seen_salts), 2)
+        self.assertIsNotNone(seen_salts[0][1])
+        self.assertEqual(len(seen_salts[0][1]), 64)
+        self.assertEqual(seen_salts[0][1], seen_salts[1][1])
+        self.assertEqual(doc["metrics"]["prefix/hitRate"], 1.0)
+        self.assertEqual(doc["metrics"]["prefix/faithful"], 1)
 
 
 class TestStats(unittest.TestCase):
@@ -167,17 +207,25 @@ class TestPerfAndCompare(unittest.TestCase):
         ])
         self.assertAlmostEqual(acc, 2.4)
 
-    def test_compare_v241_vs_v26_archives(self):
+    def test_compare_v241_v26_v27_archives(self):
         a = compare.load_input("v2.4.1-official-v2")
         b = compare.load_input("v2.6-official-pr1203")
+        c = compare.load_input("v2.7-official")
         self.assertEqual(len(a["metrics"]), 74)
         self.assertEqual(len(b["metrics"]), 74)
-        doc = init("compare", "t-compare")
-        matrix = compare.compare(doc, [a, b])
-        self.assertEqual(doc["verdict"], "PASS")
-        self.assertEqual(matrix["columns"][1]["verdict"], "PASS")
-        self.assertAlmostEqual(matrix["rows"]["prefix32768/hotTtftMs"][1]["value"], 17.5039, places=4)
-        self.assertAlmostEqual(matrix["rows"]["prefill/32768"][1]["pct"], 8.87, places=1)
+        self.assertEqual(len(c["metrics"]), 74)
+        doc_26 = init("compare", "t-compare-26")
+        m26 = compare.compare(doc_26, [a, b])
+        self.assertEqual(doc_26["verdict"], "PASS")
+        self.assertAlmostEqual(m26["rows"]["prefix32768/hotTtftMs"][1]["value"], 17.5039, places=4)
+
+        doc_27 = init("compare", "t-compare-27")
+        m27 = compare.compare(doc_27, [b, c])
+        self.assertAlmostEqual(m27["rows"]["prefill/32768"][1]["pct"], 5.17, places=1)
+        self.assertAlmostEqual(m27["rows"]["project-8k/32"][1]["pct"], 1.78, places=1)
+        self.assertAlmostEqual(m27["rows"]["mixed20Seconds"][1]["pct"], -4.12, places=1)
+        # Honest native verdict preserved: single-sample Windows LAN 32K hot TTFT triggers FAIL
+        self.assertEqual(doc_27["verdict"], "FAIL")
 
     def test_diff_thresholds(self):
         pol = load_policy()["perf"]
@@ -199,12 +247,12 @@ class TestGuard(unittest.TestCase):
             b"flare_pending_requests 0\n"
             b"flare_uptime_seconds 120\n"
             + "".join(f"flare_{k} 0\n" for k in sorted(guard.CLAMPS)).encode()
-            + b"flare_device_kv_pages 29696\n"
+            + b"flare_device_kv_pages 39253\n"
             b"flare_kv_page_tokens 128\n"
         )
         m = guard.parse_metrics(sample)
         self.assertEqual(m["requests_admitted_total"], 10)
-        self.assertEqual(m["device_kv_pages"] * m["kv_page_tokens"], 3801088)
+        self.assertEqual(m["device_kv_pages"] * m["kv_page_tokens"], 5024384)
 
         b = {"requests_admitted_total": 10, "requests_completed_total": 10, "requests_cancelled_total": 0,
              "requests_failed_total": 0, "active_requests": 0, "pending_requests": 0, "uptime_seconds": 100,
@@ -227,6 +275,52 @@ class TestGuard(unittest.TestCase):
         guard.health_delta(doc, n0, n1)
         self.assertEqual(doc["verdict"], "WARN")
         self.assertEqual(doc["healthDelta"][0]["lanes"]["enp:lane0"], 1)
+
+    def test_validate_nodes_prefix_disk_limit(self):
+        entry = "/work/cores/models/moss-1214/gb10-tp4-202612271112/model.safetensors"
+        meta = {
+            "coreId": "gb10-tp4-202612271112",
+            "entrySha256": "1" * 64,
+            "flareSha256": "2" * 64,
+            "rankEntryPaths": [entry] * 4,
+            "prefixCacheDir": "/work/prefix-cache-moss",
+            "prefixDiskLimit": "0",
+            "runtimeHead": None,
+            "argvHash": None,
+            "baseUrl": "http://10.0.0.1:8100",
+        }
+        rows = [
+            {
+                "rank": i, "host": f"n{i+1}", "userTransient": 0, "systemTransient": 0,
+                "roceTransport": "proxy", "port": 8100 if i == 0 else None,
+                "model": "deepseek-v4.1-flash" if i == 0 else None, "bind": "0.0.0.0" if i == 0 else None,
+                "coreId": "gb10-tp4-202612271112", "runtimeHead": "a" * 40,
+                "entryPath": entry, "prestaged": True, "entrySha256": "1" * 64, "flareSha256": "2" * 64,
+                "argvHash": "b" * 64, "prefixCacheDir": "/work/prefix-cache-moss",
+                "prefixDiskLimit": "0", "ownFDs": 0, "foreignFDs": 0,
+                "service": {"active": True, "pid": 100 + i, "swapBytes": 0, "restarts": 0, "restart": "no"},
+                "guard": {"active": True, "pid": 200 + i, "swapBytes": 0, "restarts": 0},
+                "memAvailableKiB": 10 * 2**20, "swapKiB": 0, "vmSwapKiB": 0,
+                "xid": 0, "oomLines": 0, "oom_kill": 0, "pswpin": 0, "pswpout": 0,
+                "ports": {f"p{k}": "ACTIVE" for k in range(4)},
+                "lanes": {f"p{p}:l{l}": 0 for p in range(4) for l in range(4)},
+                "faults": {f"p{p}:f{f}": 0 for p in range(4) for f in range(3)},
+                "serviceQPs": 16, "otherQPs": 0,
+            }
+            for i in range(4)
+        ]
+        # When prefixDiskLimit == "0", ownFDs == 0 passes, ownFDs > 0 fails
+        guard.validate_nodes(rows, dict(meta))
+        bad_rows = [dict(r, ownFDs=1) for r in rows]
+        with self.assertRaises(Invalid):
+            guard.validate_nodes(bad_rows, dict(meta))
+        # When prefixDiskLimit == "100G", ownFDs > 0 passes, ownFDs == 0 fails
+        meta_100g = dict(meta, prefixDiskLimit="100G")
+        rows_100g_ok = [dict(r, prefixDiskLimit="100G", ownFDs=2) for r in rows]
+        guard.validate_nodes(rows_100g_ok, dict(meta_100g))
+        rows_100g_bad = [dict(r, prefixDiskLimit="100G", ownFDs=0) for r in rows]
+        with self.assertRaises(Invalid):
+            guard.validate_nodes(rows_100g_bad, dict(meta_100g))
 
 
 class TestUncensored(unittest.TestCase):
@@ -252,9 +346,9 @@ class TestUncensored(unittest.TestCase):
         }
         means_a = uncensored.validate(sub_a)
         self.assertEqual(means_a["coherence"], 1.0)
-        d1 = init("uncensored", "mm-a")
+        d1 = init("uncensored", "moss-a")
         d1.update(measured=True, submission=sub_a)
-        d1["metadata"]["weight"] = "moonmath"
+        d1["metadata"]["weight"] = "moss"
         d2 = init("uncensored", "of-b")
         d2.update(measured=True, submission=sub_b)
         d2["metadata"]["weight"] = "official"

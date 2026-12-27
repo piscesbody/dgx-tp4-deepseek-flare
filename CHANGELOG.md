@@ -6,6 +6,25 @@
 
 （空）
 
+## v2.7.0 — 2026-12-27
+
+**Hyperflare v2.7.0 TP4 全栈推进 + `94820e10` 多机加密握手 + `#1233/#1503` 满容盘缓根治 `#1232` + MOSS-AI 接棒无审核定版（tier C 升级）**：三仓同步至 `runtime@4264e26a`（+ `#1503/#1233/#1292/#1504/#1203`，生产代码 0 行魔改，`#1203` 零补丁，仅留 `patches/v2.7/` 2 处邻接并集参考）、`flashinfer@94cd1e3c`（+ `#745` SM121 分层 MXFP4 DSA 索引器、`#746`、`#794` 必带救火 PR 修复 `#784` Vision AOT `SymInt` 导出崩溃）与 `recipes@47494bda`（+ `#743` RoCE ABI-15 融合 mHC、`#756` 共享 decode `wq_b/wo_a` 省 `371.25 MiB/卡`）；可选无审核权重由 **MOSS-AI** 接棒退役的 MoonMath（三模式 `DEPLOY_MODE=official | moss | both`），48 片差量重建公网总计仅拉 **`9.170 GB`**；四机 `2G` 盘缓满容 `7.60×` 换血 / `5,291` 条淘汰压测全绿根治 `#1232`；单卡常驻显存降 `-0.86 GiB`，MOSS 冷启 GPU KV 达 **`5.02M`**；Eval v2 与 sparkDash 全档 Prefill 与主要 Decode 吞吐再创新高，并明确警示锁死 **`7.0.0-1019-nvidia-64k`** 内核、严禁误升 `7.0.0-1024/1025`。
+
+### Added
+- **多机强制加密握手（`94820e10`）与 G5 护栏**：`site/site.env.example`、`tools/lib/site.{sh,py}`、`tools/export/build-hyperflare-runtime.sh`、`tools/boot/{hyperflare_ctl.py,render-systemd-units.sh,boot-cluster.sh.template}` 全线接入 `--rendezvous-token-file`（默认 `$V2_ROOT/config/rendezvous.key`），启动前自动校验四机常规非软链、`0600` 权限、`>= 32 B` 且 SHA256 一致（`--stage-only` 预分发阶段不传入）。
+- **MOSS-AI 无审核接棒与 9.170 GB 差量重建范例**：`DEPLOY_MODE` 升级为 `official | moss | both`，锁定 `MOSS-AI/DeepSeek-V4.1-Flash-1214-Uncensored@12b18ae3`；`docs/45-weight-delta-download.md` 纳入 MOSS 48 片实测（22 片软链 + 23 骨干差异片 `170.55 GB` 仅拉 `1.237 GB` + 3 片精调 MTP 全片 `7.933 GB` = **`9.170 GB`** 公网总下载，48/48 SHA256 全绿）。
+- **`patches/v2.7/` 与严格收据（`releases/2026-12-27-v2.7-hyperflare-tp4/`）**：留存 `#1233` 叠在 `#1503` 之上的 `selene/src/composite.rs` 零业务改动并集 diff；严格收据附 4 份脱敏证据（`eval-v2-l0-l4.json`、`sparkdash-v27-official.json`、`prefix-overflow-stress-2g.json`、`phase2-moss-reboot.json`）。
+- **v2.7.0 评测基线与修复**：新增脱敏 `tools/eval_v2/perf_baselines/v2.7-official.json` 与 `tools/sparkdash/baselines/v2.7-official/SUMMARY.md`；同步 `tools/eval_v2/suites/smoke.py` L0 `cache_trial()` 独占 `cache_salt` 修复（防止冷启重载盘缓导致 `prefix-cold cached=1` 假阳性）及 `probe_node.py` / `guard.py` 的 `prefixDiskLimit` 句柄校验，扩展至 21 项离线单元测试全绿。
+- **高危平台红线与 v2.7 排障（`docs/20` & `docs/70 §70.11`）**：醒目警示锁死 `7.0.0-1019-nvidia-64k` + `580.178.04` + CX7 `28.50.1002`，**严禁 `apt upgrade` 升至 `7.0.0-1024`（无征兆硬重启/Xid 13）或 `7.0.0-1025`（内存损坏）**；补入 `flashinfer#784/#794`、`#1232/#1233/#1503`、`#1287/#1292/#1504`、加密握手与 L0 `cache_salt` 排障；在 `docs/50 §50.4.1` 补充 `16GiB + 0` 实测 `14.25M` KV 档位。
+
+### Changed
+- **性能与显存/KV 跃升（较 `v2.6.0`）**：
+  - **显存与 GPU KV**：单卡常驻 `103.80 → 102.94 GiB`（**`-0.86 GiB/卡`**）；Official 7.5d 久跑 **`3.82M`**（vs v2.6 Phase 1 `+27.47%`），MOSS 四机冷启（`3→2→1→0`）达 **`5,024,384`（`5.02M`）**（较重启前 **`+38.56%`**，`hostKvPages = 0`）；
+  - **Prefill 全档提速**：Eval v2 `8K/32K/128K` = **`11,830.0 / 14,569.3 / 14,664.3` tok/s**（较 `v2.6.0` **`+3.57% / +5.17% / +5.14%`**）；sparkDash `16K–256K` = **`15,012 / 15,290 / 15,799 / 15,940 / 15,862` tok/s**（较 `v2.6.0` **`+6.13% ~ +8.92%`**）；
+  - **Decode & 混压**：`project-8k` C1/C4/C16/C32 = **`109.0 / 216.0 / 415.8 / 620.3` tok/s**（**`+5.17% / +4.85% / +1.47% / +1.78%`**）；`local-prose` 全档 **`+1.27% ~ +4.30%`**；`local-code` C4/C16/C32 **`+1.01% / +4.11% / +0.21%`**（C1 `116.1` `-3.15%` 属随机接受率波动）；`mixed20` **`39.09 s`**（**`-4.12%`**）；MOSS C1 几何均速 **`79.04 tok/s`**（较 v2.6 MOSS **`+4.71%`**）；
+  - **质量与满容压测**：Eval v2 L0 **PASS (`0`)**、L1 合并双 PASS（`qeval 141/150` 超 `v2.6.0`、`gsm8k 967/1000`）、L2 `32K–600K` **`12/12`**、sparkDash Default-6 **`97.4%`**（**`+0.6 pp`**）、MOSS 无审 **`9/9 PASS`（0 截断）**；2G 盘缓满容压测 `7.60×` 换血 / `5,291` 条淘汰 **PASS（0 错）**；原生 L3 裁决诚实保留并附注 32K 热首字客户端 LAN `38.57 ms` vs 服务端 `7.09–11.73 ms` / node1 回环 `11.12 ms` RCA 实证。
+- **两代收据保留**：`releases/2026-12-15-v2.3-warmind-duo/` 已以独立 commit 字节不动归档至 `releases/archive/`，顶层常驻 `v2.7.0` 与 `v2.6.0`。
+
 ## v2.6.0 — 2026-12-20
 
 **Hyperflare v2.6.0 TP4 三仓主线收敛 + `#1203` 原生 BPE + 单端口 `:8100` 三模式定版（tier C 升级）**：三仓同步至 `runtime@e6ec8ebc`（+ `#1179` + `#1203` 原生 Rust `FastByteLevelBpe`，**生产代码 0 行手改**）、`flashinfer@7519e887`（纯 `main` 零补丁，`#540` SWA32 Warp-9 修复已合入、`#547` 经完整 3 轮 L3 复验正式解除隔离）与 `recipes@a0b713e2`（纯 `main` 零补丁）；导出升级至 **16K 闭环 + 80 张投机图**（135 图/秩）；运行态按 `#1147` 统一收敛至 `disk 25GiB + resident scales` 并按 `#1178` 移除退役参数；单端口 `:8100` 支持 **三选一部署模式（仅原版 `official` / 仅无审核 `moonmath` / 双权重 `both`）**，并整合 **Eval v2（L0–L4）+ sparkDash 社区对榜工具**与 **Safetensors 权重差量下载指南（~2.56 GB 重建 MoonMath 23 差异片）**。

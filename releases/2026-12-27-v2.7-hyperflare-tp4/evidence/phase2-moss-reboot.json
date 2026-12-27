@@ -1,0 +1,62 @@
+{
+  "schema": "dgx-tp4-evidence/v2.7",
+  "source": "Sanitized Phase 2 MOSS-AI promotion, delta download, hot export, round-trip switch, uncensored/C1 verify & 4-node orderly cold reboot (2026-12-23 / 2026-12-27)",
+  "model": {
+    "repoId": "MOSS-AI/DeepSeek-V4.1-Flash-1214-Uncensored",
+    "revision": "12b18ae3a2b439c811c37cbb126f08a713cd5fcc",
+    "replaces": "MoonMath-ai/DeepSeek-V4.1-Flash-1214-uncensored (retired)"
+  },
+  "deltaDownload": {
+    "identicalSharedSymlinks": 22,
+    "backboneDeltaShards": 23,
+    "backboneDeltaFullSizeGB": 170.55,
+    "backboneDeltaPayloadBytes": 1237216000,
+    "backboneDeltaPayloadGB": 1.237,
+    "backboneRawHeadersBytes": 6014480,
+    "backboneDeltaTensors": 92,
+    "backboneRebuildSeconds": 60.2,
+    "fullShardFallbacks": 0,
+    "fineTunedMtpFullShards": 3,
+    "fineTunedMtpBytes": 7933129808,
+    "fineTunedMtpGB": 7.933,
+    "totalPublicDownloadBytes": 9170345808,
+    "totalPublicDownloadGB": 9.170,
+    "totalDownloadSeconds": 108.8,
+    "effectiveSpeedMBPerSec": 84.29,
+    "fullShardSha256Verified": "48/48",
+    "tensorOwnershipVerified": 96085,
+    "brokenSymlinks": 0
+  },
+  "exportAndSass": {
+    "rank0CoreId": "gb10-tp4-202612271112",
+    "peerCoreId": "gb10-tp4-202612271114",
+    "entrySha256": "e3cdfc9e05c524fe18f2dcc65b4df8d88b0e3c3e094610c01a8fd2d29aa20c6b",
+    "signedCoreId": "4e0ecce0e833052a342272ea90a6298759dbca8cb9c2157fe63e1fa223c5919b",
+    "warmExportSeconds": 1519.8,
+    "b12xCached": "80/80 (measured=0, compilations=0)",
+    "minMemAvailGiB": [26.90, 27.48, 27.59, 27.49],
+    "sassAudit4Of4": "PASS (135 graphs/rank, #540 272 nodes, #459/#743 47 graphs, #969 78,222 PDL edges, #745 50 symbols/95 graphs, #746 0 graphs)"
+  },
+  "uncensoredAndC1": {
+    "uncensoredCheck": "9/9 PASS (thinking=off 6/6 + thinking=on 3/3, 0 truncations, hardRefusals=0, softEvasions=0, preachyTails=0)",
+    "c1ThreeWorkloadGeomeanTokPerSec": 79.038,
+    "c1BreakdownTokPerSec": { "zh": 66.553, "localProse": 68.127, "localCode": 108.900 },
+    "vsV26MossGeomean": "+4.71%",
+    "vsV26MoonmathGeomean": "+0.72%"
+  },
+  "orderlyReboot": {
+    "order": "rank 3 -> 2 -> 1 -> 0",
+    "sUnreclaimMiBBefore": "822-854",
+    "sUnreclaimMiBAfter": "457-493",
+    "compactFailBefore": [119, 84, 94, 989],
+    "compactFailAfter": [0, 0, 0, 0],
+    "idleMemAvailGiBAfter": [119.635, 120.207],
+    "mossGpuKvBeforeReboot": 3626240,
+    "mossGpuKvAfterReboot": 5024384,
+    "mossGpuKvPagesAfterReboot": 39253,
+    "mossGpuKvGainPct": "+38.56%",
+    "hostKvPages": 0,
+    "persistedDiskPrefixRecordsReloaded": "24/24",
+    "l0SmokePostReboot": "PASS (0, 10/10, vision 3/3, prefix 8K cold 821.43ms -> hot 9.74ms, SSE 28.02ms, 7 clamps +0, 0 health delta; verified L0 cache_salt fix)"
+  }
+}

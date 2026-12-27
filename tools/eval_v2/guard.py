@@ -1,7 +1,7 @@
 """每次运行在首个请求前和最后一个请求后做同一组校验。
 
-来源：dgx-spark-ops/bench/eval_v2/guard.py @ 5106e84a784af6002abb02ef35f997c810294231
-脱敏改造：移除硬编码主机名/IP/绝对路径；由 site_adapter 注入站点节点与路径；支持 Linux 与 Windows 单写入者守卫。
+来源：dgx-spark-ops/bench/eval_v2/guard.py @ a77afb4 (v2.7.0)
+脱敏改造：移除硬编码主机名/IP/绝对路径；由 site_adapter 注入站点节点与路径；支持 Linux 与 Windows 单写入者守卫；同步 prefixDiskLimit 校验（0 对应 ownFDs==0，非 0 对应 ownFDs>0）。
 """
 from __future__ import annotations
 
@@ -77,12 +77,13 @@ def metadata(state: dict, weight: str | None, base: str) -> dict:
         weight = dep["activeWeight"]
         require(dep["cores"][weight]["coreId"] == dep["activeCoreId"], "登记在线核心不一致")
     core = dep["cores"][weight]
-    require(caches["official"] != caches["moonmath"], "双权重前缀缓存目录不可混用")
+    require(caches["official"] != caches["moss"], "双权重前缀缓存目录不可混用")
     require(core["prestaged"] and core["signatureVerified"] and len(core["rankEntryPaths"]) == 4
             and core["rankEntryPaths"][0] == core["entryPath"], "缺少验签或分发记录")
     return dict(weight=weight, version=dep["version"], coreId=core["coreId"], entrySha256=core.get("entrySha256"),
                 rankEntryPaths=core["rankEntryPaths"], flareSha256=dep.get("flareBinarySha256"),
-                prefixCacheDir=caches[weight], runtimeHead=None, argvHash=None, model=MODEL, baseUrl=base,
+                prefixCacheDir=caches[weight], prefixDiskLimit=str(core.get("prefixCacheDiskLimit", "100G")),
+                runtimeHead=None, argvHash=None, model=MODEL, baseUrl=base,
                 sampling={**SAMPLING, "topKSent": False}, noVision=core["noVision"])
 
 
@@ -113,7 +114,11 @@ def validate_nodes(rows: list[dict], meta: dict, expected_hosts: tuple[str, ...]
                 and row["entrySha256"] == meta["entrySha256"] and row["flareSha256"] == meta["flareSha256"]
                 and row["runtimeHead"] == head["runtimeHead"] and re.fullmatch("[0-9a-f]{64}", row["argvHash"]),
                 at + "入口、二进制或运行时不匹配")
-        require(row["prefixCacheDir"] == meta["prefixCacheDir"] and row["ownFDs"] > 0
+        expected_limit = str(meta.get("prefixDiskLimit", "100G"))
+        actual_limit = str(row.get("prefixDiskLimit", "100G"))
+        require(actual_limit == expected_limit, at + "前缀缓存磁盘上限不符")
+        fds_ok = (row["ownFDs"] == 0) if expected_limit == "0" else (row["ownFDs"] > 0)
+        require(row["prefixCacheDir"] == meta["prefixCacheDir"] and fds_ok
                 and row["foreignFDs"] == 0, at + "前缀目录或句柄串用")
         for name in ("service", "guard"):
             u = row[name]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# stage 8：Hyperflare v2.6.0 四节点 systemd 起服。判据：health 200（SETTLE 后）+ 四秩 + GPU KV >= 3M + hostKvPages=0 + smoke。
+# stage 8：Hyperflare v2.7.0 四节点 systemd 起服（含 94820e10 加密握手与 #1233+#1503 100G 盘缓）。判据：health 200（SETTLE 后）+ 四秩 + GPU KV >= 3M + hostKvPages=0 + smoke。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 source "$TP4F_REPO_ROOT/config/recipe.env"
@@ -13,7 +13,7 @@ bash "$TP4F_REPO_ROOT/tools/boot/boot-cluster.sh.template" start --weight "$TP4F
 # wait_health 含 60s SETTLE
 bash "$TP4F_REPO_ROOT/tools/boot/wait_health.sh" "$TP4F_API_URL" || die "health 未就绪（docs/70 §70.1）"
 
-# 四秩 + GPU KV 量级（v2.6 disk 25GiB + 80 投机图：Official 3.80M / MoonMath 3.59M，底线 >= 3,000,000 且 hostKvPages=0）
+# 四秩 + GPU KV 量级（v2.7 #756 + disk 25GiB + 80 投机图：Official 久跑 3.82M / MOSS 冷启 5.02M，底线 >= 3,000,000 且 hostKvPages=0）
 "$PY" - "$TP4F_API_URL" "${KV_EXPECTED_MIN_TOKENS:-3000000}" <<'PY'
 import re, sys, urllib.request
 u, min_kv = sys.argv[1], int(sys.argv[2])
@@ -28,7 +28,7 @@ else:
     assert m, "未在 /metrics 中找到 KV 计数"
     kv = int(float(m.group(1)))
 host_pages = int(float(m_host.group(1))) if m_host else 0
-assert kv >= min_kv, f"GPU KV 量级异常：{kv:,}（期望 >= {min_kv:,}；若长跑 Slab 累积请按 docs/70 §70.10 有序重启）"
+assert kv >= min_kv, f"GPU KV 量级异常：{kv:,}（期望 >= {min_kv:,}；若长跑 Slab 累积请按 docs/70 §70.10.2 有序重启）"
 assert host_pages == 0, f"Host KV 溢出异常：host_kv_pages={host_pages}（期望 0）"
 print(f"boot-verify-PASS（gpu_kv={kv:,}, host_kv_pages={host_pages}）")
 PY

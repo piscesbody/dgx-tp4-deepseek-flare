@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# stage 9：质量门。v2.6.0 首推 Eval v2（L0 smoke → L1 quality → L2 agent-soak → L3 perf）；保留 legacy run-gate-v2.sh 兼容模式。
+# stage 9：质量门。v2.7.0 首推 Eval v2（L0 smoke → L1 quality → L2 agent-soak → L3 perf）；保留 legacy run-gate-v2.sh 兼容模式。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/pilot-lib.sh"
 
@@ -9,9 +9,9 @@ if [[ "$MODE" == "eval_v2" ]]; then
   STAMP="$(date +%Y%m%dT%H%M%S)"
   echo "== 1/3 Eval v2 L0 smoke（在线验真，weight=$TP4F_ACTIVE_WEIGHT）=="
   "$PY" -B "$EV" smoke --weight "$TP4F_ACTIVE_WEIGHT" --tag "deploy-l0-$STAMP" || exit 4
-  if [[ "$TP4F_ACTIVE_WEIGHT" == "moonmath" ]]; then
-    echo "== 2/2 无审核模式：跳过官方云对齐 L1，改跑 Eval v2 uncensored 62 题验收（另可在 both 模式下切至 official 跑 L1–L3 框架门）=="
-    "$PY" -B "$EV" uncensored --weight moonmath --tag "deploy-u62-$STAMP" || {
+  if [[ "$TP4F_ACTIVE_WEIGHT" == "moss" ]]; then
+    echo "== 2/2 无审核模式（MOSS-AI）：跳过官方云对齐 L1，改跑 Eval v2 uncensored 62 题验收（另可在 both 模式下切至 official 跑 L1–L3 框架门）=="
+    "$PY" -B "$EV" uncensored --weight moss --tag "deploy-u62-$STAMP" || {
       rc=$?
       if [[ "$rc" -eq 10 ]]; then
         echo "[WARN] uncensored 返回 WARN (10)，请用 tools/eval_v2/uncensored_review.py 审阅。"
@@ -19,7 +19,7 @@ if [[ "$MODE" == "eval_v2" ]]; then
         exit 4
       fi
     }
-    echo "stage 9 PASSED（MoonMath L0 + uncensored 完成；如需 C1 性能复验请按 docs/60 执行）"
+    echo "stage 9 PASSED（MOSS L0 + uncensored 完成；如需 C1 性能复验请按 docs/60 执行）"
     exit 0
   fi
   echo "== 2/3 Eval v2 L1 quality（冻结官方 1214 双轮配对对标，0 云端 API 调用）=="

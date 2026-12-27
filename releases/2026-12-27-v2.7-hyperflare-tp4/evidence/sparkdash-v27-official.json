@@ -1,0 +1,66 @@
+{
+  "schema": "dgx-tp4-evidence/v2.7",
+  "source": "Sanitized sparkDash Official 5-stage run on v2.7.0 (2026-12-27T16:05:14+08:00 -> 16:46:13+08:00)",
+  "identity": {
+    "weight": "official",
+    "coreId": "gb10-tp4-202612270755",
+    "gpuKvTokens": 3824128,
+    "hostKvPages": 0,
+    "cacheRegime": "fresh isolated 100G prefix cache (same regime as v2.6 Official; C2-C32 ~50% cold streams)",
+    "totalRequestsClosed": "1446/1446 (0 failed, 0 cancelled, 3250 HTTP chat reqs)"
+  },
+  "prefill": [
+    { "target": "16K", "promptTokens": 16403, "tokPerSec": 15011.96, "deltaVsV26": "+8.92%", "ttftMs": 1104.62, "samples": 3 },
+    { "target": "32K", "promptTokens": 32787, "tokPerSec": 15289.84, "deltaVsV26": "+7.20%", "ttftMs": 2158.37, "samples": 3 },
+    { "target": "64K", "promptTokens": 65558, "tokPerSec": 15799.32, "deltaVsV26": "+6.13%", "ttftMs": 4170.17, "samples": 2 },
+    { "target": "128K", "promptTokens": 131088, "tokPerSec": 15939.57, "deltaVsV26": "+6.86%", "ttftMs": 8249.62, "samples": 2 },
+    { "target": "256K", "promptTokens": 262167, "tokPerSec": 15862.32, "deltaVsV26": "+6.55%", "ttftMs": 16567.81, "samples": 1 }
+  ],
+  "decode": {
+    "structured": [
+      { "c": 1, "agg": 179.09, "mean": 179.09, "ttftMs": 8.80 },
+      { "c": 2, "agg": 287.03, "mean": 146.43, "ttftMs": 195.54 },
+      { "c": 4, "agg": 371.46, "mean": 100.59, "ttftMs": 190.28 },
+      { "c": 8, "agg": 532.95, "mean": 78.08, "ttftMs": 439.20 },
+      { "c": 16, "agg": 775.75, "mean": 57.45, "ttftMs": 731.43 },
+      { "c": 32, "agg": 1145.46, "mean": 43.67, "ttftMs": 1197.41 }
+    ],
+    "code": [
+      { "c": 1, "agg": 159.48, "mean": 159.48, "ttftMs": 138.74 },
+      { "c": 2, "agg": 220.45, "mean": 113.55, "ttftMs": 111.82 },
+      { "c": 4, "agg": 262.12, "mean": 70.69, "ttftMs": 198.85 },
+      { "c": 8, "agg": 329.45, "mean": 46.85, "ttftMs": 366.09 },
+      { "c": 16, "agg": 461.08, "mean": 33.84, "ttftMs": 679.32 },
+      { "c": 32, "agg": 632.61, "mean": 23.77, "ttftMs": 1226.10 }
+    ],
+    "prose": [
+      { "c": 1, "agg": 89.41, "mean": 89.41, "ttftMs": 9.80 },
+      { "c": 2, "agg": 131.37, "mean": 66.90, "ttftMs": 192.91 },
+      { "c": 4, "agg": 182.45, "mean": 47.32, "ttftMs": 150.19 },
+      { "c": 8, "agg": 249.08, "mean": 32.63, "ttftMs": 281.30 },
+      { "c": 16, "agg": 353.52, "mean": 23.39, "ttftMs": 465.94 },
+      { "c": 32, "agg": 497.46, "mean": 16.73, "ttftMs": 808.57 }
+    ]
+  },
+  "qualityDefault6": {
+    "overallPct": 97.4,
+    "deltaVsV26Pp": 0.6,
+    "ci95": [96.5, 98.1],
+    "items": 1238,
+    "errors": 0,
+    "categories": {
+      "qa": { "passed": 150, "scored": 150, "total": 150, "pct": 100.0 },
+      "reason": { "passed": 190, "scored": 200, "total": 200, "pct": 95.0 },
+      "arith": { "passed": 200, "scored": 200, "total": 200, "pct": 100.0 },
+      "track": { "passed": 200, "scored": 200, "total": 200, "pct": 100.0 },
+      "gsm8k": { "passed": 187, "scored": 188, "total": 188, "pct": 99.5 },
+      "mmlupro": { "passed": 256, "scored": 285, "total": 300, "pct": 89.8, "truncated": 15 }
+    }
+  },
+  "engramSummary": {
+    "rowHitRatePct": 72.87,
+    "diskReads": 3606426,
+    "diskGiB": 13.761,
+    "diskWaitMs": 954775.48
+  }
+}
